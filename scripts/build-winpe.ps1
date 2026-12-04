@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  Parq 오프라인 시스템 이동 도구가 포함된 Windows PE ISO를 만든다.
+  Builds a Windows PE ISO that includes the Parq offline system move tool.
 
 .DESCRIPTION
-  Windows ADK와 WinPE add-on의 copype/MakeWinPEMedia를 사용한다. WMI, StorageWMI,
-  PowerShell, SecureStartup 구성 요소를 boot.wim에 추가하고 Parq 실행 파일과 런처를 복사한다.
-  ISO 생성만 수행하며 USB 쓰기나 부팅 설정 변경은 하지 않는다.
+  Uses copype/MakeWinPEMedia from the Windows ADK and WinPE add-on. Adds the WMI, StorageWMI,
+  PowerShell and SecureStartup components to boot.wim and copies the Parq executable and launcher.
+  Only builds the ISO; it does not write to USB or change boot settings.
 
 .EXAMPLE
   .\scripts\build-winpe.ps1 -Architecture amd64

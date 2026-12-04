@@ -1,44 +1,44 @@
 <#
 .SYNOPSIS
-  디스크의 raw 섹터 범위 SHA256 해시 (무결성 oracle). **read-only.**
+  SHA256 hash of a raw sector range of a disk (integrity oracle). **read-only.**
 
 .DESCRIPTION
-  Parq V2 kill-test / 이동 무결성 검증의 독립 기준(oracle) 이다.
-  \\.\PhysicalDriveN 을 읽기 전용으로 열어 [StartLba, StartLba+LengthSectors) 구간의
-  raw 바이트를 SHA256 한다. 이 스크립트는 **디스크에 절대 쓰지 않는다** — FileAccess::Read
-  로만 연다.
+  The independent reference (oracle) for Parq V2 kill-tests / move integrity checks.
+  Opens \\.\PhysicalDriveN read-only and computes the SHA256 of the raw bytes in
+  [StartLba, StartLba+LengthSectors). This script **never writes to the disk**: it only opens it
+  with FileAccess::Read.
 
-  제품 코드(Rust) 가 같은 구간에 대해 동일 해시를 내야 한다 (docs/v2-raw-io.md §7, PR3 게이트).
-  즉 이 PowerShell 값이 "정답", Rust 값이 "검증 대상".
+  The product code (Rust) must produce the same hash for the same range (docs/v2-raw-io.md §7, PR3 gate).
+  In other words this PowerShell value is the "answer" and the Rust value is "under test".
 
-  근거 문서:
-    docs/v2-test-infrastructure.md §2  (해시 oracle 이중화)
-    docs/v2-checkpoint-format.md   §5  (무결성 검증)
-    docs/v2-raw-io.md              §3  (섹터 정렬)
+  Reference docs:
+    docs/v2-test-infrastructure.md §2  (redundant hash oracle)
+    docs/v2-checkpoint-format.md   §5  (integrity verification)
+    docs/v2-raw-io.md              §3  (sector alignment)
 
-  관리자 권한 PowerShell 필요 (raw 디스크 핸들).
+  Requires an administrator PowerShell (raw disk handle).
 
 .PARAMETER DiskNumber
-  대상 디스크 번호 (Get-Disk 의 Number). ※ 재부팅마다 바뀌니 호출 직전 확인할 것.
+  Target disk number (Number from Get-Disk). Note: it changes on every reboot, check it right before calling.
 
 .PARAMETER StartLba
-  시작 논리 섹터 (0-based).
+  Starting logical sector (0-based).
 
 .PARAMETER LengthSectors
-  해시할 섹터 수.
+  Number of sectors to hash.
 
 .PARAMETER SectorSize
-  논리 섹터 크기(바이트). 미지정 시 Get-Disk 의 LogicalSectorSize 로 조회. 보통 512 또는 4096.
+  Logical sector size (bytes). If omitted, queried from Get-Disk's LogicalSectorSize. Usually 512 or 4096.
 
 .PARAMETER AsObject
-  해시 문자열 대신 PSCustomObject (DiskNumber/StartLba/LengthSectors/SectorSize/Sha256/Bytes) 반환.
-  vhd-matrix.ps1 이 manifest 생성 시 이 함수를 dot-source 해서 사용한다.
+  Returns a PSCustomObject (DiskNumber/StartLba/LengthSectors/SectorSize/Sha256/Bytes) instead of the hash string.
+  vhd-matrix.ps1 dot-sources this function when generating the manifest.
 
 .EXAMPLE
   .\scripts\hash-region.ps1 -DiskNumber 2 -StartLba 2048 -LengthSectors 409600
 
 .EXAMPLE
-  # 다른 스크립트에서 함수만 재사용
+  # Reuse only the function from another script
   . .\scripts\hash-region.ps1
   $h = Get-RawRegionHash -DiskNumber 2 -StartLba 2048 -LengthSectors 2048 -SectorSize 512
 #>
@@ -63,14 +63,14 @@ function Assert-Admin {
     $current = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($current)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "이 스크립트는 관리자 권한 PowerShell 에서 실행해야 합니다 (raw 디스크 핸들)."
+        throw "This script must be run from an administrator PowerShell (raw disk handle)."
     }
 }
 
 <#
-  raw 디스크 구간의 SHA256 을 계산한다. read-only.
-  섹터 정렬(docs/v2-raw-io.md §3): 시작 위치·읽기 크기 모두 섹터 배수. StartLba/LengthSectors 가
-  섹터 단위이므로 자동 정렬된다. 청크는 1 MiB 를 섹터 배수로 내림한 크기.
+  Computes the SHA256 of a raw disk range. read-only.
+  Sector alignment (docs/v2-raw-io.md §3): start position and read size are both sector multiples. StartLba/LengthSectors
+  are in sectors, so they are aligned automatically. The chunk is 1 MiB rounded down to a sector multiple.
 #>
 function Get-RawRegionHash {
     [CmdletBinding()]
@@ -83,10 +83,10 @@ function Get-RawRegionHash {
 
     Assert-Admin
 
-    # 섹터 크기 확정
+    # Determine the sector size
     if ($SectorSize -le 0) {
         $disk = Get-Disk -Number $DiskNumber
-        if ($null -eq $disk) { throw "디스크 번호 $DiskNumber 를 찾을 수 없습니다." }
+        if ($null -eq $disk) { throw "Disk number $DiskNumber not found." }
         $SectorSize = [int]$disk.LogicalSectorSize
         if ($SectorSize -le 0) { $SectorSize = 512 }
     }
@@ -94,13 +94,13 @@ function Get-RawRegionHash {
     $totalBytes = $LengthSectors * $SectorSize
     $startByte = $StartLba * $SectorSize
 
-    # 청크: 1 MiB 를 섹터 배수로 내림 (최소 1 섹터)
+    # Chunk: 1 MiB rounded down to a sector multiple (at least 1 sector)
     $chunkBytes = [math]::Floor(1MB / $SectorSize) * $SectorSize
     if ($chunkBytes -lt $SectorSize) { $chunkBytes = $SectorSize }
 
     $path = "\\.\PhysicalDrive$DiskNumber"
 
-    # read-only + FileShare ReadWrite (열거 도구와 공존). 절대 Write 접근 요청하지 않는다.
+    # read-only + FileShare ReadWrite (coexists with enumeration tools). Never requests Write access.
     $fs = $null
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
@@ -119,14 +119,14 @@ function Get-RawRegionHash {
 
         while ($remaining -gt 0) {
             $want = [int][math]::Min($chunkBytes, $remaining)
-            # raw 디바이스: 읽기 크기는 섹터 배수여야 한다. want 는 섹터 배수(위 계산)로 유지됨.
+            # Raw device: read size must be a sector multiple. want stays a sector multiple (computed above).
             [int]$got = 0
             [int]$offset = 0
-            # 한 청크 내에서 부분 전송(raw-io §2.3) 대비 루프
+            # Loop to handle partial transfers within one chunk (raw-io §2.3)
             while ($offset -lt $want) {
                 $n = $fs.Read($buffer, $offset, $want - $offset)
                 if ($n -le 0) {
-                    throw "예상보다 일찍 EOF/0바이트 read (position=$($fs.Position), want=$want). 구간이 디스크 범위를 넘었을 수 있습니다."
+                    throw "Unexpected early EOF/0-byte read (position=$($fs.Position), want=$want). The range may go past the end of the disk."
                 }
                 $offset += $n
             }
@@ -153,10 +153,10 @@ function Get-RawRegionHash {
     }
 }
 
-# 스크립트로 직접 실행됐을 때만 CLI 로 동작 (dot-source 시엔 함수만 로드)
+# Only acts as a CLI when run directly as a script (when dot-sourced, only the function is loaded)
 if ($MyInvocation.InvocationName -ne '.') {
     if ($DiskNumber -lt 0 -or $StartLba -lt 0 -or $LengthSectors -lt 1) {
-        throw "DiskNumber, StartLba, LengthSectors 를 지정해야 합니다."
+        throw "DiskNumber, StartLba and LengthSectors must be specified."
     }
     $result = Get-RawRegionHash -DiskNumber $DiskNumber -StartLba $StartLba `
         -LengthSectors $LengthSectors -SectorSize $SectorSize

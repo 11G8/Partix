@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  현재 Windows 볼륨의 오프라인 이동 요청 JSON을 생성한다.
+  Generates the offline move request JSON for the current Windows volume.
 
 .DESCRIPTION
-  이 스크립트는 디스크에 파티션 변경을 하지 않는다. 현재 디스크/볼륨 fingerprint와 이동 범위를
-  검증한 뒤, WinPE에서 offline_system_move.exe가 사용할 request.json만 체크포인트 볼륨에 쓴다.
+  This script makes no partition changes to the disk. It verifies the current disk/volume fingerprint and
+  move range, then only writes the request.json used by offline_system_move.exe in WinPE to the checkpoint volume.
 
-  C:를 축소해야 한다면 이 스크립트를 먼저 실행해 축소 전 크기를 기록하고, Parq의 온라인
-  리사이즈로 정확히 ExpectedSourceSizeAfterBytes까지 축소한 다음 WinPE로 부팅한다.
+  If C: needs to be shrunk, run this script first to record the pre-shrink size, shrink it with Parq's online
+  resize to exactly ExpectedSourceSizeAfterBytes, then boot into WinPE.
 
 .EXAMPLE
   .\scripts\new-offline-system-move-request.ps1 `

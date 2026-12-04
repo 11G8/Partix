@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  Parq WinPE 오프라인 이동 런처.
+  Parq WinPE offline move launcher.
 
 .DESCRIPTION
-  WinPE에서 request.json을 찾고, 요청에 기록된 시작 LBA로 원본/체크포인트 파티션을 다시
-  식별한 뒤 임시 드라이브 문자를 부여한다. Preflight는 디스크 데이터를 쓰지 않으며,
-  Execute만 offline_system_move.exe의 실제 이동 경로를 호출한다.
+  In WinPE, finds request.json, re-identifies the source/checkpoint partitions by the start LBAs recorded in
+  the request, and assigns them temporary drive letters. Preflight writes no disk data;
+  only Execute calls the real move path of offline_system_move.exe.
 #>
 
 [CmdletBinding()]
