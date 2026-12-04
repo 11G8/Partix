@@ -56,8 +56,7 @@ fn reload_disk(expected: &Disk) -> Result<Disk> {
         || current.model != expected.model
     {
         return Err(ParqError::ValidationFailed(
-            "Disk identity changed after planning. Operation aborted, please preview again"
-                .into(),
+            "Disk identity changed after planning. Operation aborted, please preview again".into(),
         ));
     }
     Ok(current)
@@ -66,8 +65,7 @@ fn reload_disk(expected: &Disk) -> Result<Disk> {
 fn require_fresh_plan<T: PartialEq>(submitted: &T, current: &T) -> Result<()> {
     if submitted != current {
         return Err(ParqError::ValidationFailed(
-            "Disk or partition state changed after preview. Refresh and preview again"
-                .into(),
+            "Disk or partition state changed after preview. Refresh and preview again".into(),
         ));
     }
     Ok(())
@@ -313,10 +311,11 @@ pub fn execute_set_label(plan: SetLabelPlan) -> Result<()> {
     require_fresh_plan(&plan, &current_plan)?;
     let plan = current_plan;
     safety::check_partition_metadata_writable(&plan.disk, &plan.partition)?;
-    let drive_letter =
-        plan.partition.drive_letter.clone().ok_or_else(|| {
-            ParqError::ValidationFailed("Partition has no drive letter".into())
-        })?;
+    let drive_letter = plan
+        .partition
+        .drive_letter
+        .clone()
+        .ok_or_else(|| ParqError::ValidationFailed("Partition has no drive letter".into()))?;
 
     let disk_summary = format!(
         "Disk #{} {} ({}, {:?})",
@@ -698,13 +697,15 @@ pub fn execute_dismount(plan: DismountPlan) -> Result<()> {
 pub struct DeletePartitionPlan {
     pub disk: Disk,
     pub partition: Partition,
+    /// Drive letter removed as the first step, if the partition has one.
+    pub drive_letter: Option<String>,
     pub summary: String,
 }
 
 /// Delete-partition plan. **read-only**.
 ///
-/// It must pass `check_partition_destructive`, so mounted partitions are refused: the user must
-/// first remove the drive letter or dismount the volume.
+/// It must pass `check_partition_deletable`. A partition with a drive letter is allowed: execute
+/// removes the letter first, in the same transaction, then deletes the partition.
 #[instrument(skip(disk), fields(disk_id = %disk.id, partition_id = partition_id))]
 pub fn plan_delete_partition(disk: &Disk, partition_id: &str) -> Result<DeletePartitionPlan> {
     let partition = disk
@@ -715,10 +716,15 @@ pub fn plan_delete_partition(disk: &Disk, partition_id: &str) -> Result<DeletePa
             ParqError::ValidationFailed(format!("Partition {partition_id} not found"))
         })?;
 
-    safety::check_partition_destructive(disk, partition)?;
+    safety::check_partition_deletable(disk, partition)?;
 
+    let drive_letter = partition.drive_letter.clone();
+    let letter_note = drive_letter
+        .as_deref()
+        .map(|l| format!(" · drive letter {l}: is removed first"))
+        .unwrap_or_default();
     let summary = format!(
-        "Disk #{} ({}, {}): delete partition #{} (size {}, label=\"{}\", FS={:?}) \
+        "Disk #{} ({}, {}): delete partition #{} (size {}, label=\"{}\", FS={:?}){} \
          · the data on this partition will be permanently erased",
         disk.number,
         disk.model,
@@ -727,26 +733,30 @@ pub fn plan_delete_partition(disk: &Disk, partition_id: &str) -> Result<DeletePa
         format_bytes(partition.size_bytes),
         partition.label.as_deref().unwrap_or(""),
         partition.file_system,
+        letter_note,
     );
 
     Ok(DeletePartitionPlan {
         disk: disk.clone(),
         partition: partition.clone(),
+        drive_letter,
         summary,
     })
 }
 
 /// Runs the result of `plan_delete_partition` inside a transaction.
 ///
-/// Single step `remove_partition`: calls the `Remove-Partition` cmdlet. No automatic cleanup on partial
-/// failure (meaningless for a single step). If PowerShell refuses, the transaction is finalized as failed.
+/// Steps: `remove_partition_access_path` (only if the partition has a drive letter), then
+/// `remove_partition` (the `Remove-Partition` cmdlet). If the letter was removed but the deletion
+/// fails, the data is untouched and the partition is left without a letter; the log records it.
+/// If PowerShell refuses, the transaction is finalized as failed.
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id, partition_id = %plan.partition.id))]
 pub fn execute_delete_partition(plan: DeletePartitionPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
     let current_plan = plan_delete_partition(&current_disk, &plan.partition.id)?;
     require_fresh_plan(&plan, &current_plan)?;
     let plan = current_plan;
-    safety::check_partition_destructive(&plan.disk, &plan.partition)?;
+    safety::check_partition_deletable(&plan.disk, &plan.partition)?;
 
     let disk_summary = format!(
         "Disk #{} {} ({}, {:?})",
@@ -764,12 +774,26 @@ pub fn execute_delete_partition(plan: DeletePartitionPlan) -> Result<()> {
 
     let disk_number = plan.disk.number;
     let partition_number = plan.partition.index;
-    let outcome = txn.run_step("remove_partition", move || {
-        let script = format!(
-            "Remove-Partition -DiskNumber {disk_number} -PartitionNumber {partition_number} \
+    let letter_outcome = match plan.drive_letter.clone() {
+        Some(dl) => txn.run_step("remove_partition_access_path", move || {
+            // The AccessPath is passed in "X:\" form.
+            let script = format!(
+                "Remove-PartitionAccessPath -DiskNumber {disk_number} -PartitionNumber \
+                 {partition_number} -AccessPath {} -Confirm:$false",
+                powershell::quote_single(&format!("{dl}:\\"))
+            );
+            powershell::run_command(&script).map(|_| ())
+        }),
+        None => Ok(()),
+    };
+    let outcome = letter_outcome.and_then(|()| {
+        txn.run_step("remove_partition", move || {
+            let script = format!(
+                "Remove-Partition -DiskNumber {disk_number} -PartitionNumber {partition_number} \
              -Confirm:$false"
-        );
-        powershell::run_command(&script).map(|_| ())
+            );
+            powershell::run_command(&script).map(|_| ())
+        })
     });
 
     match outcome {
@@ -836,7 +860,10 @@ mod tests {
             Some("MYUSB".into()),
         )
         .expect("plan");
-        assert!(plan.initialize_as_gpt, "a Raw disk includes GPT initialization");
+        assert!(
+            plan.initialize_as_gpt,
+            "a Raw disk includes GPT initialization"
+        );
         assert!(plan.summary.contains("Fat32") || plan.summary.contains("FAT32"));
         assert!(plan.summary.contains("MYUSB"));
     }
@@ -1025,10 +1052,29 @@ mod tests {
     }
 
     #[test]
-    fn plan_delete_rejects_mounted() {
+    fn plan_delete_mounted_removes_letter_first() {
         let disk = usb_disk_with_partition(); // is_in_use = true, drive_letter = E
+        let plan = plan_delete_partition(&disk, "test-usb#1-part2").expect("plan");
+        assert_eq!(plan.drive_letter.as_deref(), Some("E"));
+        assert!(plan.summary.contains("drive letter E: is removed first"));
+    }
+
+    #[test]
+    fn plan_delete_unmounted_has_no_letter_step() {
+        let mut disk = usb_disk_with_partition();
+        disk.partitions[0].drive_letter = None;
+        disk.partitions[0].is_in_use = false;
+        let plan = plan_delete_partition(&disk, "test-usb#1-part2").expect("plan");
+        assert_eq!(plan.drive_letter, None);
+        assert!(!plan.summary.contains("drive letter"));
+    }
+
+    #[test]
+    fn plan_delete_rejects_unknown_bitlocker() {
+        let mut disk = usb_disk_with_partition();
+        disk.partitions[0].bitlocker_status = crate::disk::BitLockerStatus::Unknown;
         let err = plan_delete_partition(&disk, "test-usb#1-part2").unwrap_err();
-        assert!(err.to_string().contains("mount"));
+        assert!(err.to_string().contains("BitLocker"));
     }
 
     #[test]

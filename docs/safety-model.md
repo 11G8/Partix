@@ -40,7 +40,10 @@ All of the following must pass:
 - The target is not the system disk. The only exception, behind a dedicated guard, is the online `Resize-Partition`
   resize of the currently booted NTFS volume.
 - The target's BitLocker status is confirmed as `NotEncrypted`. Encrypted/locked/query failure are all refused.
-- Delete/resize/move targets are not mounted (V1 treats an existing drive letter as the in-use signal).
+- Resize/move targets are not mounted (V1 treats an existing drive letter as the in-use signal).
+  Delete is the exception: if the partition has a drive letter, it is removed as the first step of
+  the same transaction (`remove_partition_access_path`, then `remove_partition`), and the preview
+  says so. All other delete guards (disk allowlist, boot/system, BitLocker) still apply.
 - Enough free space (for resize/move)
 - It is external/removable media (V1 allowlist)
 - Right before execute, the disk is re-enumerated and the plan recomputed with the same input must be identical to the preview plan.
@@ -187,3 +190,5 @@ This document is updated in every PR that changes the safety model. Code that by
 - 2026-04-28: Initial version (V0 scaffold)
 - 2026-09-29: Documented the developer WinPE system volume move gate and the pre-run fingerprint verification
 - 2026-10-06: Documented the rule that NTFS boot metadata is resumed as a separate checkpoint stage after GPT completes
+- 2026-12-04: Delete may remove the drive letter itself as its first step (one confirmation instead of two operations).
+  Release builds request administrator rights at launch; without them the UI explains why writes are blocked.

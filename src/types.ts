@@ -89,6 +89,8 @@ export interface SetLabelPlan {
 export interface DeletePartitionPlan {
   disk: Disk;
   partition: Partition;
+  /** Drive letter removed as the first step, if the partition has one. */
+  driveLetter: string | null;
   summary: string;
 }
 

@@ -589,6 +589,8 @@ function FormView(props: FormViewProps) {
           </p>
           <p className="mt-2 text-xs text-red-300">
             All data on this partition will be permanently erased. It cannot be recovered.
+            {operation.partition.driveLetter &&
+              ` Its drive letter ${operation.partition.driveLetter}: is removed first.`}
           </p>
         </div>
       )}
@@ -602,7 +604,7 @@ function FormView(props: FormViewProps) {
             mounted again.
           </p>
           <p className="mt-2 text-xs text-amber-300">
-            Usually done before deleting / reformatting a partition.
+            Usually done before reformatting a partition.
           </p>
         </div>
       )}

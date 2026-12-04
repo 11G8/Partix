@@ -28,6 +28,7 @@ pub fn run() -> anyhow::Result<()> {
             commands::read::version,
             commands::read::list_disks,
             commands::read::list_transactions,
+            commands::read::is_elevated,
             commands::write::plan_create_partition,
             commands::write::execute_create_partition_dangerous,
             commands::write::plan_set_label,

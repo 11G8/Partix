@@ -11,3 +11,7 @@ pub mod powershell;
 
 #[cfg(windows)]
 pub mod wmi;
+
+// - `elevation`  : is the process running as administrator
+#[cfg(windows)]
+pub mod elevation;

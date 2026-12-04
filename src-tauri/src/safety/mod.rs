@@ -220,6 +220,16 @@ pub fn check_partition_destructive(disk: &Disk, partition: &Partition) -> Result
     Ok(())
 }
 
+/// Checks whether a partition may be deleted.
+///
+/// Same as `check_partition_destructive` except that a drive letter is allowed: deletion removes
+/// the drive letter itself as the first step of the same transaction, so the user doesn't have to
+/// dismount separately. Boot/system partitions, BitLocker and the disk guards still apply.
+#[instrument(skip(disk, partition), fields(disk_id = %disk.id, partition_id = %partition.id))]
+pub fn check_partition_deletable(disk: &Disk, partition: &Partition) -> Result<()> {
+    check_partition_metadata_writable(disk, partition)
+}
+
 #[instrument(skip(disk, partition), fields(disk_id = %disk.id, partition_id = %partition.id))]
 pub fn check_partition_offline_system_move(disk: &Disk, partition: &Partition) -> Result<()> {
     check_partition_offline_system_move_lockable(disk, partition)?;
@@ -343,7 +353,10 @@ mod tests {
     #[test]
     fn external_media_internal_buses_fail() {
         for bus in [BusType::Sata, BusType::Nvme, BusType::Scsi] {
-            assert!(!is_external_media(&make_disk(bus)), "{bus:?} is not external");
+            assert!(
+                !is_external_media(&make_disk(bus)),
+                "{bus:?} is not external"
+            );
         }
     }
 

@@ -77,63 +77,84 @@ function fillFor(seg: Segment): string {
 
 const RELABELABLE_FS = ["FAT32", "exFAT", "NTFS"];
 
-function canRelabel(disk: Disk, p: Partition): boolean {
-  return (
-    disk.isWritableV1 &&
-    p.bitlockerStatus === "NotEncrypted" &&
-    !p.isBoot &&
-    !p.isSystem &&
-    p.driveLetter !== null &&
-    RELABELABLE_FS.includes(p.fileSystem)
-  );
+// Each `*Blocked` function mirrors a backend safety guard and returns why the action is not
+// available, or null when it is. The UI shows blocked actions greyed out with this reason as a
+// tooltip, instead of hiding them. The backend re-checks everything; these are only for display.
+
+/** Shared disk-level reason (system disk, internal disk, read-only). */
+export function diskWriteBlocked(disk: Disk): string | null {
+  if (disk.isSystem) return "System disk: protected (only C: can be resized)";
+  if (disk.isReadOnly) return "This disk is read-only";
+  if (!disk.isWritableV1)
+    return "Internal disk: only external/USB disks can be modified for now";
+  return null;
 }
 
-function canDelete(disk: Disk, p: Partition): boolean {
-  // The V1 destructive guard requires the volume to be dismounted (no drive letter).
-  return (
-    disk.isWritableV1 &&
-    p.bitlockerStatus === "NotEncrypted" &&
-    !p.isBoot &&
-    !p.isSystem &&
-    !p.isInUse
-  );
+function bitlockerBlocked(p: Partition): string | null {
+  if (p.bitlockerStatus === "Unknown")
+    return "BitLocker status unknown: run Partix as administrator";
+  if (p.bitlockerStatus === "Encrypted")
+    return "BitLocker encrypted: turn off BitLocker first";
+  return null;
 }
 
-function canDismount(disk: Disk, p: Partition): boolean {
-  // Only meaningful if there is a drive letter. It is a metadata-only operation, so it is allowed while mounted.
-  return (
-    disk.isWritableV1 &&
-    p.bitlockerStatus === "NotEncrypted" &&
-    !p.isBoot &&
-    !p.isSystem &&
-    p.driveLetter !== null
-  );
+/** Disk + partition reasons shared by every write action. */
+function partitionWriteBlocked(disk: Disk, p: Partition): string | null {
+  const diskReason = diskWriteBlocked(disk);
+  if (diskReason) return diskReason;
+  if (p.isBoot || p.isSystem) return "Boot/system partition: protected";
+  return bitlockerBlocked(p);
+}
+
+function relabelBlocked(disk: Disk, p: Partition): string | null {
+  const base = partitionWriteBlocked(disk, p);
+  if (base) return base;
+  if (p.driveLetter === null) return "Needs a drive letter to change the label";
+  if (!RELABELABLE_FS.includes(p.fileSystem))
+    return `Labels can't be changed on ${p.fileSystem} partitions`;
+  return null;
+}
+
+function deleteBlocked(disk: Disk, p: Partition): string | null {
+  // A drive letter is fine: delete removes it first, in the same transaction.
+  return partitionWriteBlocked(disk, p);
+}
+
+function dismountBlocked(disk: Disk, p: Partition): string | null {
+  const base = partitionWriteBlocked(disk, p);
+  if (base) return base;
+  if (p.driveLetter === null) return "This partition has no drive letter";
+  return null;
+}
+
+function resizeBlocked(disk: Disk, p: Partition): string | null {
+  // Exception: the running Windows volume (C:) can be resized online on the system disk.
+  const systemBootVolume =
+    disk.isSystem && p.isBoot && !p.isSystem && p.driveLetter !== null;
+  if (!systemBootVolume) {
+    const base = partitionWriteBlocked(disk, p);
+    if (base) return base;
+  } else {
+    const bl = bitlockerBlocked(p);
+    if (bl) return bl;
+  }
+  if (p.fileSystem !== "NTFS") return "Only NTFS partitions can be resized";
+  if (!systemBootVolume && p.isInUse)
+    return "Remove the drive letter first (Remove letter)";
+  return null;
+}
+
+function moveBlocked(disk: Disk, p: Partition): string | null {
+  const base = partitionWriteBlocked(disk, p);
+  if (base) return base;
+  if (disk.partitionStyle !== "MBR" && disk.partitionStyle !== "GPT")
+    return "Only MBR/GPT disks are supported";
+  if (p.isInUse) return "Remove the drive letter first (Remove letter)";
+  return null;
 }
 
 function canResize(disk: Disk, p: Partition): boolean {
-  const systemBootVolume =
-    disk.isSystem && p.isBoot && !p.isSystem && p.driveLetter !== null;
-  const offlineDataVolume =
-    disk.isWritableV1 && !p.isBoot && !p.isSystem && !p.isInUse;
-  return (
-    p.bitlockerStatus === "NotEncrypted" &&
-    p.fileSystem === "NTFS" &&
-    (systemBootVolume || offlineDataVolume)
-  );
-}
-
-function canMove(disk: Disk, p: Partition, v2Enabled: boolean): boolean {
-  // V2 move: alpha gate ON + writable + MBR/GPT + not boot/system +
-  // dismounted (destructive guard).
-  return (
-    v2Enabled &&
-    disk.isWritableV1 &&
-    p.bitlockerStatus === "NotEncrypted" &&
-    (disk.partitionStyle === "MBR" || disk.partitionStyle === "GPT") &&
-    !p.isBoot &&
-    !p.isSystem &&
-    !p.isInUse
-  );
+  return resizeBlocked(disk, p) === null;
 }
 
 // Safety floor for drag-resize. The backend's exact min is validated by plan_resize_partition;
@@ -301,82 +322,103 @@ export default function PartitionBar({
               </span>
             </span>
             {seg.kind === "partition" && seg.partition && (
-              <span className="flex gap-1">
-                {canRelabel(disk, seg.partition) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOperation({
-                        kind: "setLabel",
-                        disk,
-                        partition: seg.partition!,
-                      })
-                    }
-                    className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-amber-700 hover:text-amber-200"
-                  >
-                    Rename
-                  </button>
-                )}
-                {canResize(disk, seg.partition) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOperation({
-                        kind: "resizePartition",
-                        disk,
-                        partition: seg.partition!,
-                      })
-                    }
-                    className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-amber-700 hover:text-amber-200"
-                  >
-                    Resize
-                  </button>
-                )}
-                {canDismount(disk, seg.partition) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOperation({
-                        kind: "dismount",
-                        disk,
-                        partition: seg.partition!,
-                      })
-                    }
-                    className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-amber-700 hover:text-amber-200"
-                  >
-                    Remove letter
-                  </button>
-                )}
-                {canDelete(disk, seg.partition) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOperation({
-                        kind: "deletePartition",
-                        disk,
-                        partition: seg.partition!,
-                      })
-                    }
-                    className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-red-700 hover:text-red-200"
-                  >
-                    Delete
-                  </button>
-                )}
-                {canMove(disk, seg.partition, v2Enabled) && (
-                  <button
-                    type="button"
-                    onClick={() => onMove(disk, seg.partition!)}
-                    className="rounded border border-amber-800 px-2 py-0.5 text-[11px] text-amber-300 hover:border-amber-600 hover:text-amber-100"
-                    title="V2: move the partition into unallocated space (MBR/GPT)"
-                  >
-                    Move (V2)
-                  </button>
-                )}
-              </span>
+              <PartitionActions
+                disk={disk}
+                partition={seg.partition}
+                v2Enabled={v2Enabled}
+                onOperation={onOperation}
+                onMove={onMove}
+              />
             )}
           </li>
         ))}
       </ul>
     </div>
+  );
+}
+
+interface ActionsProps {
+  disk: Disk;
+  partition: Partition;
+  v2Enabled: boolean;
+  onOperation: (op: Operation) => void;
+  onMove: (disk: Disk, partition: Partition) => void;
+}
+
+function PartitionActions({
+  disk,
+  partition,
+  v2Enabled,
+  onOperation,
+  onMove,
+}: ActionsProps) {
+  return (
+    <span className="flex gap-1">
+      <ActionButton
+        label="Rename"
+        blocked={relabelBlocked(disk, partition)}
+        onClick={() => onOperation({ kind: "setLabel", disk, partition })}
+      />
+      <ActionButton
+        label="Resize"
+        blocked={resizeBlocked(disk, partition)}
+        onClick={() => onOperation({ kind: "resizePartition", disk, partition })}
+      />
+      {partition.driveLetter !== null && (
+        <ActionButton
+          label="Remove letter"
+          blocked={dismountBlocked(disk, partition)}
+          onClick={() => onOperation({ kind: "dismount", disk, partition })}
+        />
+      )}
+      <ActionButton
+        label="Delete"
+        danger
+        blocked={deleteBlocked(disk, partition)}
+        onClick={() => onOperation({ kind: "deletePartition", disk, partition })}
+      />
+      {v2Enabled && (
+        <ActionButton
+          label="Move (V2)"
+          blocked={moveBlocked(disk, partition)}
+          title="V2: move the partition into unallocated space (MBR/GPT)"
+          onClick={() => onMove(disk, partition)}
+        />
+      )}
+    </span>
+  );
+}
+
+/** A partition action button. When `blocked` is set it stays visible but disabled, with the reason as a tooltip. */
+function ActionButton({
+  label,
+  blocked,
+  danger = false,
+  title,
+  onClick,
+}: {
+  label: string;
+  blocked: string | null;
+  danger?: boolean;
+  title?: string;
+  onClick: () => void;
+}) {
+  const enabledStyle = danger
+    ? "border-neutral-700 text-neutral-300 hover:border-red-700 hover:text-red-200"
+    : "border-neutral-700 text-neutral-300 hover:border-amber-700 hover:text-amber-200";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={blocked !== null}
+      title={blocked ?? title}
+      className={`rounded border px-2 py-0.5 text-[11px] ${
+        blocked !== null
+          ? "cursor-not-allowed border-neutral-800 text-neutral-600"
+          : enabledStyle
+      }`}
+    >
+      {label}
+    </button>
   );
 }

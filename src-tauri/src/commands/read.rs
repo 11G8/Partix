@@ -47,3 +47,18 @@ pub async fn list_disks() -> Result<Vec<Disk>, String> {
             e.to_string()
         })
 }
+
+/// Whether Partix is running as administrator. Without it, Windows hides the BitLocker status
+/// and every write is blocked, so the UI shows a banner explaining how to fix it.
+#[tauri::command]
+#[instrument]
+pub fn is_elevated() -> bool {
+    #[cfg(windows)]
+    {
+        crate::platform::elevation::is_elevated()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}

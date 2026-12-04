@@ -1,7 +1,7 @@
 import type { Disk, Partition } from "../types";
 import type { Operation } from "./OperationModal";
 import { formatBytes } from "../lib/format";
-import PartitionBar from "./PartitionBar";
+import PartitionBar, { diskWriteBlocked } from "./PartitionBar";
 
 interface Props {
   disks: Disk[];
@@ -35,7 +35,9 @@ export default function DiskList({
     <div className="space-y-4">
       {disks.map((disk) => {
         const free = freeBytesOf(disk);
-        const canCreate = disk.isWritableV1 && free > 0;
+        const createBlocked =
+          diskWriteBlocked(disk) ??
+          (free > 0 ? null : "No unallocated space on this disk");
         return (
           <article
             key={disk.id}
@@ -65,20 +67,24 @@ export default function DiskList({
                 {!disk.isWritableV1 && !disk.isSystem && (
                   <span
                     className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-500"
-                    title="Not on the V1 external-disk allowlist. Can be bypassed with the PARQ_DEV_ALLOW_INTERNAL_DISKS environment variable"
+                    title="Internal disk: only external/USB disks can be modified for now"
                   >
-                    Writes blocked
+                    Read-only (internal disk)
                   </span>
                 )}
-                {canCreate && (
-                  <button
-                    type="button"
-                    onClick={() => onOperation({ kind: "createPartition", disk })}
-                    className="rounded border border-amber-700 bg-amber-900/40 px-3 py-1 text-xs font-medium text-amber-200 hover:bg-amber-800/60"
-                  >
-                    Create partition
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onOperation({ kind: "createPartition", disk })}
+                  disabled={createBlocked !== null}
+                  title={createBlocked ?? undefined}
+                  className={
+                    createBlocked !== null
+                      ? "cursor-not-allowed rounded border border-neutral-800 px-3 py-1 text-xs font-medium text-neutral-600"
+                      : "rounded border border-amber-700 bg-amber-900/40 px-3 py-1 text-xs font-medium text-amber-200 hover:bg-amber-800/60"
+                  }
+                >
+                  Create partition
+                </button>
               </div>
             </header>
             <PartitionBar

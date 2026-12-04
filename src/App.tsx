@@ -3,6 +3,7 @@ import DiskList from "./components/DiskList";
 import MovePartitionModal from "./components/MovePartitionModal";
 import OperationModal, { type Operation } from "./components/OperationModal";
 import TransactionLogPanel from "./components/TransactionLogPanel";
+import { isElevated } from "./lib/app";
 import { listDisks } from "./lib/disks";
 import { v2DestructiveEnabled } from "./lib/operations";
 import type { Disk, Partition } from "./types";
@@ -22,6 +23,8 @@ export default function App() {
   const [activeOp, setActiveOp] = useState<Operation | null>(null);
   const [activeMove, setActiveMove] = useState<MoveTarget | null>(null);
   const [v2Enabled, setV2Enabled] = useState(false);
+  // null = not known yet. Without admin rights every write is blocked, so we explain it.
+  const [elevated, setElevated] = useState<boolean | null>(null);
   // Refresh trigger for the transaction log panel: incremented when an operation succeeds.
   const [txnRefreshKey, setTxnRefreshKey] = useState(0);
 
@@ -46,6 +49,9 @@ export default function App() {
     v2DestructiveEnabled()
       .then(setV2Enabled)
       .catch(() => setV2Enabled(false));
+    isElevated()
+      .then(setElevated)
+      .catch(() => setElevated(false));
   }, [refresh]);
 
   return (
@@ -74,6 +80,18 @@ export default function App() {
           </span>
         </div>
       </header>
+
+      {elevated === false && (
+        <div className="mb-6 rounded border border-amber-700 bg-amber-950/40 p-4 text-sm text-amber-200">
+          <p className="font-medium">Partix is not running as administrator</p>
+          <p className="mt-1 text-xs text-amber-300">
+            Windows only lets administrators read the BitLocker status and change disks, so
+            every change is blocked for now. Close Partix and start it again as administrator
+            (from an administrator terminal: <code>npm run tauri dev</code>). The installed
+            version asks for administrator rights automatically.
+          </p>
+        </div>
+      )}
 
       <section className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-medium uppercase tracking-wide text-neutral-400">

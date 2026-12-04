@@ -44,5 +44,6 @@ windows = { version = "0.58", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_Threading",   # OpenProcessToken / GetCurrentProcess (elevation check)
 ] }
 wmi = "0.14"
