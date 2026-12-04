@@ -1,19 +1,19 @@
-// raw_io 의 read-only 파운데이션(open + geometry + 섹터 read)을 GUI 없이 검증하는 도구.
-// **읽기 전용.** 어떤 write 도 하지 않는다. docs/v2-raw-io.md §7 (PR3 게이트) 자가 검증용.
+// Tool to check the read-only foundation of raw_io (open + geometry + sector read) without the GUI.
+// **Read-only.** Writes nothing. For self-checking docs/v2-raw-io.md §7 (PR3 gate).
 //
 //   cargo run --example raw_read -- <disk_number> [start_lba] [length_sectors]
 //
-// 예:
-//   cargo run --example raw_read -- 2                # 디스크 2, 앞 32 섹터
-//   cargo run --example raw_read -- 2 2048 4096      # 디스크 2, LBA 2048 부터 4096 섹터
+// Examples:
+//   cargo run --example raw_read -- 2                # disk 2, first 32 sectors
+//   cargo run --example raw_read -- 2 2048 4096      # disk 2, 4096 sectors from LBA 2048
 //
-// 관리자 권한 PowerShell 에서 실행해야 한다(raw 핸들). 대상 디스크 번호는 Get-Disk 로 확인.
-// ※ read-only 라 데이터 위험은 없지만, 디스크 번호는 실행마다 바뀔 수 있으니 매번 확인할 것.
+// Must be run from an admin PowerShell (raw handle). Check the target disk number with Get-Disk.
+// ※ Read-only, so there is no data risk, but disk numbers can change between runs, so check every time.
 //
-// SHA256 라운드트립: 이 example 이 출력하는 sha256 값은 같은 구간에 대한
-// `scripts/hash-region.ps1 -DiskNumber N -StartLba L -LengthSectors C` 값과 **일치해야 한다**
-// (docs/v2-raw-io.md §7, PR3 게이트). 해시는 for_each_chunk 로 스트리밍해 계산 — raw_io 자체는
-// 여전히 해시 의존성이 없다(sha2 는 dev-dependency, example/test 전용).
+// SHA256 round-trip: the sha256 printed by this example **must match** the value of
+// `scripts/hash-region.ps1 -DiskNumber N -StartLba L -LengthSectors C` for the same range
+// (docs/v2-raw-io.md §7, PR3 gate). The hash is computed by streaming with for_each_chunk; raw_io itself
+// still has no hashing dependency (sha2 is a dev-dependency, example/test only).
 
 #[cfg(windows)]
 fn main() {
@@ -23,14 +23,14 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!(
-            "사용법: cargo run --example raw_read -- <disk_number> [start_lba] [length_sectors]"
+            "Usage: cargo run --example raw_read -- <disk_number> [start_lba] [length_sectors]"
         );
         std::process::exit(2);
     }
     let number: u32 = match args[1].parse() {
         Ok(n) => n,
         Err(_) => {
-            eprintln!("disk_number 파싱 실패: {:?}", args[1]);
+            eprintln!("Failed to parse disk_number: {:?}", args[1]);
             std::process::exit(2);
         }
     };
@@ -40,7 +40,7 @@ fn main() {
     let disk = match raw_io::open_physical_drive_readonly(number) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("open 실패: {e}");
+            eprintln!("open failed: {e}");
             std::process::exit(1);
         }
     };
@@ -85,12 +85,12 @@ fn main() {
             println!("  bytes_read = {bytes}");
             println!("  sha256     = {hex}");
             println!(
-                "\n대조: scripts/hash-region.ps1 -DiskNumber {number} -StartLba {start_lba} -LengthSectors {length_sectors}"
+                "\nCompare with: scripts/hash-region.ps1 -DiskNumber {number} -StartLba {start_lba} -LengthSectors {length_sectors}"
             );
-            println!("read-only 검증 완료. 디스크에 어떤 write 도 하지 않았습니다.");
+            println!("Read-only check complete. Nothing was written to the disk.");
         }
         Err(e) => {
-            eprintln!("read 실패: {e}");
+            eprintln!("read failed: {e}");
             std::process::exit(1);
         }
     }
@@ -98,6 +98,6 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("raw_read 는 Windows 전용입니다.");
+    eprintln!("raw_read is Windows only.");
     std::process::exit(1);
 }

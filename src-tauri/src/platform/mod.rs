@@ -1,10 +1,10 @@
-// Windows 전용 어댑터.
+// Windows-only adapters.
 //
-// V1 에서는 직접 IOCTL 호출 대신 검증된 시스템 툴 (PowerShell Storage 모듈, WMI) 을 래핑한다.
-// 직접 IOCTL 은 V2 이후 충분한 테스트 인프라가 갖춰진 뒤에.
+// In V1, instead of calling IOCTLs directly, we wrap proven system tools (PowerShell Storage module, WMI).
+// Direct IOCTLs come after V2, once there is enough test infrastructure.
 //
-// - `wmi`        : MSFT_Disk / MSFT_Partition / MSFT_Volume read-only 열거
-// - `powershell` : 파괴적 작업용 PowerShell 명령 실행 래퍼
+// - `wmi`        : read-only enumeration of MSFT_Disk / MSFT_Partition / MSFT_Volume
+// - `powershell` : wrapper that runs PowerShell commands for destructive operations
 
 #[cfg(windows)]
 pub mod powershell;

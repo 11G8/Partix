@@ -1,8 +1,8 @@
-// Windows 플랫폼 어댑터.
+// Windows platform adapter.
 //
-// V1 에서는 직접 IOCTL 을 호출하지 않고 WMI 의 ROOT\Microsoft\Windows\Storage 네임스페이스
-// (MSFT_Disk / MSFT_Partition / MSFT_Volume) 를 사용해 read-only 열거만 한다.
-// 쓰기 경로는 추후 platform 모듈의 별도 파일에서 diskpart / PowerShell 래퍼로 추가한다.
+// In V1 we don't call IOCTLs directly; we only do read-only enumeration using the WMI
+// ROOT\Microsoft\Windows\Storage namespace (MSFT_Disk / MSFT_Partition / MSFT_Volume).
+// Write paths are added later in separate files of the platform module as diskpart / PowerShell wrappers.
 
 use std::collections::HashMap;
 
@@ -15,12 +15,12 @@ use crate::{ParqError, Result};
 
 const STORAGE_NS: &str = "ROOT\\Microsoft\\Windows\\Storage";
 const EFI_GPT_TYPE: &str = "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}";
-/// Microsoft Recovery Partition GPT type. Microsoft 규약상 항상 NTFS.
-/// 이런 파티션은 보통 드라이브 문자가 없어 MSFT_Volume 과 매칭이 안 되는데,
-/// GptType 으로 NTFS 임을 단정할 수 있다.
+/// Microsoft Recovery Partition GPT type. By Microsoft convention it is always NTFS.
+/// These partitions usually have no drive letter, so they don't match an MSFT_Volume,
+/// but the GptType is enough to conclude they are NTFS.
 const RECOVERY_GPT_TYPE: &str = "{de94bba4-06d1-4d40-a16a-bfd50179d6ac}";
 
-/// MSFT_Disk WMI 클래스의 필요한 속성만 역직렬화.
+/// Deserializes only the needed properties of the MSFT_Disk WMI class.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct MsftDisk {
@@ -36,13 +36,13 @@ struct MsftDisk {
     unique_id: Option<String>,
 }
 
-/// MSFT_Partition WMI 클래스의 필요한 속성만 역직렬화.
+/// Deserializes only the needed properties of the MSFT_Partition WMI class.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct MsftPartition {
     disk_number: u32,
     partition_number: u32,
-    /// WMI Char16 — 드라이브 문자가 없으면 "\0", 있으면 "C" 등 단일 문자 String 으로 도착.
+    /// WMI Char16: arrives as "\0" when there is no drive letter, otherwise a single-char String such as "C".
     drive_letter: Option<String>,
     offset: u64,
     size: u64,
@@ -55,7 +55,7 @@ struct MsftPartition {
     access_paths: Option<Vec<String>>,
 }
 
-/// MSFT_Volume — 파티션의 파일시스템 / 라벨 / 사용 중 여부 출처.
+/// MSFT_Volume: source of a partition's file system / label / in-use state.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct MsftVolume {
@@ -68,7 +68,7 @@ struct MsftVolume {
     file_system_label: Option<String>,
 }
 
-/// BitLocker 상태 출처. DeviceID 는 MSFT_Volume.Path 와 같은 볼륨 GUID 경로다.
+/// Source of the BitLocker status. DeviceID is the same volume GUID path as MSFT_Volume.Path.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
 struct Win32EncryptableVolume {
@@ -78,9 +78,9 @@ struct Win32EncryptableVolume {
     conversion_status: Option<u32>,
 }
 
-/// 시스템에 연결된 모든 디스크와 파티션을 열거한다. 블로킹 호출.
+/// Enumerates every disk and partition attached to the system. Blocking call.
 ///
-/// 호출자(Tauri command)는 `spawn_blocking` 으로 감싸 비동기 컨텍스트를 막지 않도록 한다.
+/// The caller (Tauri command) wraps it in `spawn_blocking` so it doesn't block the async context.
 #[instrument]
 pub fn enumerate_disks() -> Result<Vec<Disk>> {
     let com =
@@ -139,7 +139,7 @@ pub fn enumerate_disks() -> Result<Vec<Disk>> {
         })
         .collect();
 
-    // 안정적인 순서로 정렬 (디스크 번호 오름차순).
+    // Sort in a stable order (disk number ascending).
     disks.sort_by_key(|d| d.number);
     Ok(disks)
 }
@@ -163,10 +163,10 @@ fn map_disk(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Unknown".to_string());
-    // ID 는 항상 Disk Number 를 포함시켜 세션 내 유일성을 보장한다.
-    // MS 문서상 MSFT_Disk.UniqueId 가 stable identifier 이지만 VMware 가상 NVMe 같은
-    // 환경에선 모든 디스크가 같은 UniqueId/SerialNumber 를 보고하므로 의존할 수 없다.
-    // V1 은 세션 간 ID persistence 가 없으므로 Number 기반으로 충분.
+    // The ID always includes the Disk Number to guarantee uniqueness within a session.
+    // Per MS docs MSFT_Disk.UniqueId is a stable identifier, but in environments like VMware virtual
+    // NVMe every disk reports the same UniqueId/SerialNumber, so it can't be relied on.
+    // V1 has no cross-session ID persistence, so Number-based is enough.
     let stable_hint = raw
         .unique_id
         .as_ref()
@@ -198,13 +198,13 @@ fn map_disk(
         size_bytes: raw.size,
         bus_type: bus_type_from_wmi(raw.bus_type),
         partition_style: partition_style_from_wmi(raw.partition_style),
-        // 외장 클래스(USB/SD/MMC/IEEE1394)는 제거 가능으로 본다. MSFT_Disk 는 IsRemovable 을
-        // 직접 노출하지 않으므로 BusType 으로부터 도출. V2 에서 MSFT_PhysicalDisk 로 보강 검토.
+        // External classes (USB/SD/MMC/IEEE1394) are treated as removable. MSFT_Disk doesn't expose
+        // IsRemovable directly, so it is derived from BusType. Consider MSFT_PhysicalDisk in V2.
         is_removable: bus_type_from_wmi(raw.bus_type).is_removable_class(),
         is_system: raw.is_system || raw.is_boot,
         is_read_only: raw.is_read_only,
         partitions,
-        // disk::enumerate 가 후처리로 safety 가드를 돌려 채운다. 기본 false 안전 측.
+        // disk::enumerate fills this in by running the safety guards afterwards. Defaults to false (safe side).
         is_writable_v1: false,
     }
 }
@@ -220,7 +220,7 @@ fn map_partition(
         .or_else(|| drive_letter_from_access_paths(raw.access_paths.as_deref()));
     let drive_letter = drive_letter_char.map(|c| c.to_string());
 
-    // 볼륨 매칭: 드라이브 문자 → AccessPaths(\\?\Volume{...}\) 순.
+    // Volume matching: drive letter first, then AccessPaths (\\?\Volume{...}\).
     let volume = drive_letter_char
         .and_then(|c| vols_by_letter.get(&c).copied())
         .or_else(|| {
@@ -269,8 +269,8 @@ fn map_partition(
         is_system: raw.is_system,
         is_hidden: raw.is_hidden,
         bitlocker_status,
-        // V1 정책: 드라이브 문자가 부여되어 마운트된 볼륨은 사용 중으로 간주.
-        // 더 엄격한 핸들 검사는 safety 모듈에서 별도 가드로 추가한다.
+        // V1 policy: a volume mounted with a drive letter is considered in use.
+        // Stricter handle checks are added as a separate guard in the safety module.
         is_in_use: drive_letter_char.is_some(),
     }
 }
@@ -326,8 +326,8 @@ fn normalize_mount_point(value: &str) -> String {
     value.trim().trim_end_matches('\\').to_ascii_uppercase()
 }
 
-/// WMI Char16 (`Option<String>` 으로 도착) 을 도메인용 ASCII 문자로 정규화.
-/// 드라이브 문자가 없으면 wmi crate 가 "\0" 또는 빈 문자열을 주는데, 둘 다 None 으로 본다.
+/// Normalizes a WMI Char16 (arrives as `Option<String>`) into an ASCII char for the domain.
+/// With no drive letter the wmi crate gives "\0" or an empty string; both are treated as None.
 fn char_from_wmi_letter(letter: Option<&str>) -> Option<char> {
     let s = letter?;
     let c = s.chars().next()?;
@@ -373,19 +373,19 @@ fn file_system_from(name: Option<&str>, gpt_type: &Option<String>) -> FileSystem
     FileSystemKind::Unknown
 }
 
-/// MSFT_Disk.BusType 정수 → 도메인 enum 매핑.
-/// 참조: https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-disk
+/// Maps the MSFT_Disk.BusType integer to the domain enum.
+/// Reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-disk
 fn bus_type_from_wmi(value: u16) -> BusType {
     match value {
         1 => BusType::Scsi,
-        2 | 3 | 11 => BusType::Sata, // ATAPI / ATA / SATA — V1 에서는 동일하게 취급
+        2 | 3 | 11 => BusType::Sata, // ATAPI / ATA / SATA: treated the same in V1
         4 => BusType::Ieee1394,
         7 => BusType::Usb,
         12 => BusType::Sd,
         13 => BusType::Mmc,
         14 | 15 => BusType::Virtual,
         17 => BusType::Nvme,
-        // RAID(8) / iSCSI(9) / SAS(10) / Storage Spaces(16) 는 SCSI 계열로 묶어 처리.
+        // RAID(8) / iSCSI(9) / SAS(10) / Storage Spaces(16) are grouped with SCSI.
         8 | 9 | 10 | 16 => BusType::Scsi,
         other => {
             warn!(target: "parq::platform", bus_type = other, "Unknown BusType");
@@ -471,17 +471,17 @@ mod tests {
     fn file_system_efi_from_gpt_type_when_volume_missing() {
         let efi = Some(EFI_GPT_TYPE.to_string());
         assert_eq!(file_system_from(None, &efi), FileSystemKind::Efi);
-        // 빈 파일시스템 이름이어도 GPT 타입으로 판정.
+        // Classified by GPT type even with an empty file system name.
         assert_eq!(file_system_from(Some(""), &efi), FileSystemKind::Efi);
-        // 대소문자 무시.
+        // Case-insensitive.
         let upper = Some(EFI_GPT_TYPE.to_uppercase());
         assert_eq!(file_system_from(None, &upper), FileSystemKind::Efi);
     }
 
     #[test]
     fn file_system_ntfs_from_recovery_gpt_type() {
-        // Recovery 파티션은 보통 드라이브 문자가 없어 MSFT_Volume 매칭 실패하지만
-        // GPT type 으로 NTFS 단정. 사용자에게 "Unknown" 으로 안 보이게.
+        // Recovery partitions usually have no drive letter, so they fail to match MSFT_Volume,
+        // but the GPT type tells us they are NTFS, so users don't see "Unknown".
         let recovery = Some(RECOVERY_GPT_TYPE.to_string());
         assert_eq!(file_system_from(None, &recovery), FileSystemKind::Ntfs);
         assert_eq!(file_system_from(Some(""), &recovery), FileSystemKind::Ntfs);

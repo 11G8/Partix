@@ -1,9 +1,9 @@
-// disk::enumerate() 의 read-only WMI 호출과 safety 가드 결과를 GUI 없이 검증하기 위한 도구.
+// Tool to check the read-only WMI calls of disk::enumerate() and the safety guard results without the GUI.
 //
 //   cargo run --example enumerate
 //
-// 디스크/파티션 정보 + 각 디스크의 safety 검증 결과를 출력. 어떤 쓰기도 하지 않음.
-// 내부 디스크에 대한 작업이 필요하면 PARQ_DEV_ALLOW_INTERNAL_DISKS=1 로 실행.
+// Prints disk/partition info + each disk's safety check result. Writes nothing.
+// If you need to work on internal disks, run with PARQ_DEV_ALLOW_INTERNAL_DISKS=1.
 
 use partix_lib::{disk, safety};
 
@@ -11,7 +11,7 @@ fn main() {
     let disks = match disk::enumerate() {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("disk::enumerate 실패: {e}");
+            eprintln!("disk::enumerate failed: {e}");
             std::process::exit(1);
         }
     };

@@ -1,9 +1,9 @@
-// 파티션 작업 (생성 / 삭제 / 리사이즈 / 라벨 변경).
+// Partition operations (create / delete / resize / change label).
 //
-// 모든 함수는 4단계 패턴을 따른다: plan → validate → preview → execute.
-// transaction 모듈을 거치지 않는 쓰기 코드는 PR 거절 사유.
+// Every function follows the 4-stage pattern: plan → validate → preview → execute.
+// Write code that doesn't go through the transaction module is grounds for rejecting a PR.
 //
-// 자세한 안전 모델은 docs/safety-model.md 참고.
+// See docs/safety-model.md for the full safety model.
 
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
@@ -13,20 +13,20 @@ use crate::platform::powershell;
 use crate::transaction::{self, BeginParams};
 use crate::{fs as parq_fs, safety, ParqError, Result};
 
-/// 파티션 크기 요청.
+/// Partition size request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum SizeRequest {
-    /// 정확한 바이트 수.
+    /// Exact number of bytes.
     Bytes(u64),
-    /// 사용 가능한 최대 (PowerShell `-UseMaximumSize`).
+    /// Maximum available (PowerShell `-UseMaximumSize`).
     UseMaximum,
 }
 
-/// `create_partition` 작업의 plan. 사용자에게 preview 로 보여주고, execute 의 입력이 된다.
+/// Plan for a `create_partition` operation. Shown to the user as a preview and used as the execute input.
 ///
-/// `disk` 는 enumerate 시점의 스냅샷이라 execute 직전 상태와 다를 수 있다 — execute 가 다시
-/// 가드를 통과시키므로 안전.
+/// `disk` is a snapshot from enumeration time and may differ from the state right before execute; execute
+/// runs the guards again, so this is safe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePartitionPlan {
@@ -34,9 +34,9 @@ pub struct CreatePartitionPlan {
     pub size_request: SizeRequest,
     pub file_system: FileSystemKind,
     pub label: Option<String>,
-    /// 디스크가 Raw 면 GPT 로 초기화해야 함을 표시.
+    /// Indicates the disk is Raw and must be initialized as GPT.
     pub initialize_as_gpt: bool,
-    /// 사람이 읽을 요약 (트랜잭션 로그 / 미리보기).
+    /// Human-readable summary (transaction log / preview).
     pub summary: String,
 }
 
@@ -73,9 +73,9 @@ fn require_fresh_plan<T: PartialEq>(submitted: &T, current: &T) -> Result<()> {
     Ok(())
 }
 
-/// 빈 디스크 또는 free space 가 있는 디스크에 새 파티션 + 포맷을 생성하는 plan 을 만든다.
+/// Builds a plan to create a new partition + format on an empty disk or a disk with free space.
 ///
-/// **read-only**. 디스크에 어떤 변경도 가하지 않는다.
+/// **read-only**. Makes no changes to the disk.
 #[instrument(skip(disk), fields(disk_id = %disk.id, fs = ?file_system))]
 pub fn plan_create_partition(
     disk: &Disk,
@@ -85,7 +85,7 @@ pub fn plan_create_partition(
 ) -> Result<CreatePartitionPlan> {
     safety::check_disk_writable(disk)?;
 
-    // V1 은 FAT32 / exFAT / NTFS 만 지원.
+    // V1 only supports FAT32 / exFAT / NTFS.
     match file_system {
         FileSystemKind::Fat32 | FileSystemKind::ExFat | FileSystemKind::Ntfs => {}
         other => {
@@ -102,7 +102,7 @@ pub fn plan_create_partition(
     let initialize_as_gpt = matches!(disk.partition_style, PartitionStyle::Raw);
 
     if matches!(disk.partition_style, PartitionStyle::Raw) && !disk.partitions.is_empty() {
-        // Raw 인데 partitions 가 있으면 일관성 깨진 상태. 거부.
+        // Raw but with partitions: inconsistent state. Refuse.
         return Err(ParqError::ValidationFailed(
             "Disk is Raw but partitions were reported (inconsistent state). Re-enumerate and try again"
                 .into(),
@@ -151,16 +151,16 @@ pub fn plan_create_partition(
     })
 }
 
-/// `plan_create_partition` 의 결과를 트랜잭션 안에서 실행한다.
+/// Runs the result of `plan_create_partition` inside a transaction.
 ///
-/// 단계:
-/// 1. (Raw 디스크인 경우) Initialize-Disk -PartitionStyle GPT
+/// Steps:
+/// 1. (Raw disks only) Initialize-Disk -PartitionStyle GPT
 /// 2. New-Partition -DiskNumber N -Size B|UseMaximumSize -AssignDriveLetter
-/// 3. fs::format_volume(드라이브 문자, FS, 라벨)
+/// 3. fs::format_volume(drive letter, FS, label)
 ///
-/// 어느 단계에서든 실패하면 transaction 이 failed 로 마감되고 에러가 전파된다.
-/// 단, 부분 성공 (예: 1·2 성공, 3 실패) 시 자동 복구는 수행하지 않는다 — 단순 fwd-only
-/// 트랜잭션. 사용자는 로그를 보고 수동 복구하거나 다시 시도한다. (V2 에서 자동 cleanup 검토)
+/// If any step fails, the transaction is finalized as failed and the error is propagated.
+/// Partial success (e.g. 1 and 2 succeed, 3 fails) is not automatically rolled back: it is a simple
+/// forward-only transaction. The user reads the log and recovers manually or retries. (Automatic cleanup considered for V2.)
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id))]
 pub fn execute_create_partition(plan: CreatePartitionPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
@@ -172,7 +172,7 @@ pub fn execute_create_partition(plan: CreatePartitionPlan) -> Result<()> {
     )?;
     require_fresh_plan(&plan, &current_plan)?;
     let plan = current_plan;
-    // 진입 시 한 번 더 디스크 가드 — plan 시점 이후 환경이 바뀌었을 수 있음.
+    // Run the disk guard once more on entry: the environment may have changed since planning.
     safety::check_disk_writable(&plan.disk)?;
 
     let disk_summary = format!(
@@ -194,7 +194,7 @@ pub fn execute_create_partition(plan: CreatePartitionPlan) -> Result<()> {
         Ok(()) => txn.commit(),
         Err(e) => {
             let reason = e.to_string();
-            // 실패 로그 마감 자체가 실패해도 원래 에러를 우선시한다.
+            // Even if finalizing the failure log itself fails, the original error takes priority.
             if let Err(re) = txn.fail(&reason) {
                 tracing::warn!(
                     target: "parq::partition",
@@ -228,7 +228,7 @@ fn run_create_partition(
             SizeRequest::UseMaximum => "-UseMaximumSize".to_string(),
         };
         txn.run_step("new_partition", move || {
-            // Out-String 으로 강제하지 않고 단일 char 만 출력해서 trim 으로 추출.
+            // Instead of forcing Out-String, print a single char and extract it with trim.
             let script = format!(
                 "$p = New-Partition -DiskNumber {disk_number} {size_arg} -AssignDriveLetter; \
                  [string]$p.DriveLetter"
@@ -254,7 +254,7 @@ fn run_create_partition(
     Ok(())
 }
 
-/// `set_label` 작업의 plan. 라벨은 메타데이터 변경이므로 마운트 상태에서도 허용.
+/// Plan for a `set_label` operation. The label is a metadata change, so it is allowed while mounted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetLabelPlan {
@@ -264,7 +264,7 @@ pub struct SetLabelPlan {
     pub summary: String,
 }
 
-/// 마운트된 파티션의 라벨을 새 값으로 바꾸는 plan 을 만든다. **read-only**.
+/// Builds a plan to change a mounted partition's label to a new value. **read-only**.
 #[instrument(skip(disk, new_label), fields(disk_id = %disk.id, partition_id = partition_id))]
 pub fn plan_set_label(disk: &Disk, partition_id: &str, new_label: String) -> Result<SetLabelPlan> {
     let partition = disk
@@ -305,7 +305,7 @@ pub fn plan_set_label(disk: &Disk, partition_id: &str, new_label: String) -> Res
     })
 }
 
-/// `plan_set_label` 결과를 트랜잭션 안에서 실행한다.
+/// Runs the result of `plan_set_label` inside a transaction.
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id, partition_id = %plan.partition.id))]
 pub fn execute_set_label(plan: SetLabelPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
@@ -354,10 +354,10 @@ pub fn execute_set_label(plan: SetLabelPlan) -> Result<()> {
     }
 }
 
-/// 리사이즈 가능 범위 (PowerShell `Get-PartitionSupportedSize` 의 결과 + 현재 크기).
+/// Allowed resize range (result of PowerShell `Get-PartitionSupportedSize` + current size).
 ///
-/// V1 은 NTFS 만 지원. min 은 immovable 파일 (MFT, 페이지파일, 하이버네이션 등) 위치에 의해
-/// Windows 가 결정하는 값. max 는 현재 위치 기준 뒤쪽 인접 미할당까지 포함한 최대 크기.
+/// V1 only supports NTFS. min is decided by Windows based on where unmovable files (MFT, page file,
+/// hibernation file, etc.) are. max is the largest size including adjacent unallocated space after the current position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResizeLimits {
@@ -366,7 +366,7 @@ pub struct ResizeLimits {
     pub max_bytes: u64,
 }
 
-/// 파티션의 리사이즈 한계를 조회한다. **read-only** (Windows 에 쿼리만 보냄, 변경 없음).
+/// Queries a partition's resize limits. **read-only** (only queries Windows, no changes).
 #[instrument(skip(disk), fields(disk_id = %disk.id, partition_id = partition_id))]
 pub fn query_resize_limits(disk: &Disk, partition_id: &str) -> Result<ResizeLimits> {
     let partition = disk
@@ -388,7 +388,7 @@ pub fn query_resize_limits(disk: &Disk, partition_id: &str) -> Result<ResizeLimi
     })
 }
 
-/// `resize_partition` 작업의 plan.
+/// Plan for a `resize_partition` operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResizePartitionPlan {
@@ -401,7 +401,7 @@ pub struct ResizePartitionPlan {
     pub summary: String,
 }
 
-/// NTFS 파티션 리사이즈 plan. **read-only** (Windows 쿼리만, 디스크 변경 없음).
+/// NTFS partition resize plan. **read-only** (Windows queries only, no disk changes).
 #[instrument(skip(disk), fields(disk_id = %disk.id, partition_id = partition_id, new_size = new_size_bytes))]
 pub fn plan_resize_partition(
     disk: &Disk,
@@ -461,10 +461,10 @@ pub fn plan_resize_partition(
     })
 }
 
-/// `plan_resize_partition` 결과를 트랜잭션 안에서 실행한다.
+/// Runs the result of `plan_resize_partition` inside a transaction.
 ///
-/// `resize_partition`으로 `Resize-Partition`을 호출한 뒤 `verify_resize`에서 실제 크기를
-/// 다시 열거해 요청값과 정확히 일치하는지 확인한다.
+/// Calls `Resize-Partition` via `resize_partition`, then `verify_resize` re-enumerates the actual size
+/// to check it exactly matches the requested value.
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id, partition_id = %plan.partition.id))]
 pub fn execute_resize_partition(plan: ResizePartitionPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
@@ -588,10 +588,10 @@ fn query_supported_size(disk_number: u32, partition_number: u32) -> Result<PsSup
     powershell::run_json(&script)
 }
 
-/// `dismount` 작업의 plan. 드라이브 문자만 제거 — 데이터는 그대로 유지된다.
+/// Plan for a `dismount` operation. Only removes the drive letter; the data stays as is.
 ///
-/// destructive 작업 (삭제 / 포맷) 의 사전 단계로 자주 쓰인다 — V1 destructive 가드가
-/// 마운트된 파티션을 거부하므로 사용자가 먼저 마운트 해제하는 길.
+/// Often used as a step before destructive operations (delete / format): the V1 destructive guard
+/// refuses mounted partitions, so this is how the user dismounts first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DismountPlan {
@@ -601,10 +601,10 @@ pub struct DismountPlan {
     pub summary: String,
 }
 
-/// 마운트된 파티션의 드라이브 문자를 제거하는 plan. **read-only**.
+/// Plan to remove the drive letter of a mounted partition. **read-only**.
 ///
-/// 라벨 변경과 동일하게 `check_partition_metadata_writable` 가드 사용 — 데이터를 직접
-/// 손상시키지 않으므로 마운트 상태에서도 허용.
+/// Uses the `check_partition_metadata_writable` guard like the label change: it doesn't directly
+/// damage data, so it is allowed while mounted.
 #[instrument(skip(disk), fields(disk_id = %disk.id, partition_id = partition_id))]
 pub fn plan_dismount(disk: &Disk, partition_id: &str) -> Result<DismountPlan> {
     let partition = disk
@@ -640,7 +640,7 @@ pub fn plan_dismount(disk: &Disk, partition_id: &str) -> Result<DismountPlan> {
     })
 }
 
-/// `plan_dismount` 결과를 트랜잭션 안에서 실행한다.
+/// Runs the result of `plan_dismount` inside a transaction.
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id, partition_id = %plan.partition.id))]
 pub fn execute_dismount(plan: DismountPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
@@ -667,7 +667,7 @@ pub fn execute_dismount(plan: DismountPlan) -> Result<()> {
     let partition_number = plan.partition.index;
     let dl = plan.drive_letter.clone();
     let outcome = txn.run_step("remove_partition_access_path", move || {
-        // AccessPath 는 "X:\" 형태로 전달.
+        // The AccessPath is passed in "X:\" form.
         let script = format!(
             "Remove-PartitionAccessPath -DiskNumber {disk_number} -PartitionNumber \
              {partition_number} -AccessPath {} -Confirm:$false",
@@ -692,7 +692,7 @@ pub fn execute_dismount(plan: DismountPlan) -> Result<()> {
     }
 }
 
-/// `delete_partition` 작업의 plan. 데이터 영구 손실이 발생하는 작업이라 가장 강한 가드 적용.
+/// Plan for a `delete_partition` operation. Causes permanent data loss, so the strongest guard applies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletePartitionPlan {
@@ -701,10 +701,10 @@ pub struct DeletePartitionPlan {
     pub summary: String,
 }
 
-/// 파티션 삭제 plan. **read-only**.
+/// Delete-partition plan. **read-only**.
 ///
-/// `check_partition_destructive` 를 통과해야 하므로 마운트된 파티션은 거부된다 — 사용자가
-/// 먼저 드라이브 문자를 제거하거나 볼륨을 dismount 해야 한다.
+/// It must pass `check_partition_destructive`, so mounted partitions are refused: the user must
+/// first remove the drive letter or dismount the volume.
 #[instrument(skip(disk), fields(disk_id = %disk.id, partition_id = partition_id))]
 pub fn plan_delete_partition(disk: &Disk, partition_id: &str) -> Result<DeletePartitionPlan> {
     let partition = disk
@@ -736,10 +736,10 @@ pub fn plan_delete_partition(disk: &Disk, partition_id: &str) -> Result<DeletePa
     })
 }
 
-/// `plan_delete_partition` 결과를 트랜잭션 안에서 실행한다.
+/// Runs the result of `plan_delete_partition` inside a transaction.
 ///
-/// 단일 step `remove_partition` — `Remove-Partition` cmdlet 호출. 부분 실패 자동 cleanup
-/// 없음 (단일 step 이라 의미 없음). PowerShell 이 거부하면 트랜잭션 failed 로 마감.
+/// Single step `remove_partition`: calls the `Remove-Partition` cmdlet. No automatic cleanup on partial
+/// failure (meaningless for a single step). If PowerShell refuses, the transaction is finalized as failed.
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id, partition_id = %plan.partition.id))]
 pub fn execute_delete_partition(plan: DeletePartitionPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
@@ -788,7 +788,7 @@ pub fn execute_delete_partition(plan: DeletePartitionPlan) -> Result<()> {
     }
 }
 
-/// 사람이 읽기 좋은 바이트 표기 (디스크 크기는 SI base-10 관행 — `lsblk`, `Get-Disk` 와 일치).
+/// Human-friendly byte formatting (disk sizes use the SI base-10 convention, matching `lsblk` and `Get-Disk`).
 fn format_bytes(b: u64) -> String {
     const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
     let mut value = b as f64;
@@ -1105,7 +1105,7 @@ mod tests {
         };
         assert!(validate_resize_size(1_500_000_000, &limits).is_ok());
         assert!(validate_resize_size(500_000_000, &limits).is_ok());
-        // 경계값
+        // Boundary values
         assert!(validate_resize_size(100_000_000, &limits).is_ok());
         assert!(validate_resize_size(2_000_000_000, &limits).is_ok());
     }

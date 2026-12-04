@@ -1,10 +1,10 @@
-// NTFS 파티션 리사이즈 4단계의 CLI 테스트 하네스.
+// CLI test harness for the 4 stages of NTFS partition resize.
 //
 //   PARQ_DEV_ALLOW_INTERNAL_DISKS=1 \
 //     cargo run --example resize_partition -- <DiskNumber> <PartitionIndex> <NewSizeBytes>
 //
-// V1 은 NTFS 만 지원 (Resize-Partition 한계). 시작 LBA 는 고정 — 끝 경계만 이동한다.
-// shrink 시 immovable 파일 (MFT, 페이지파일 등) 이 min 한계를 끌어올린다.
+// V1 only supports NTFS (Resize-Partition limitation). The start LBA is fixed; only the end boundary moves.
+// When shrinking, unmovable files (MFT, page file, etc.) raise the min limit.
 
 use std::io::{self, BufRead, Write};
 
@@ -15,7 +15,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 4 {
         eprintln!(
-            "사용법: {} <DiskNumber> <PartitionIndex> <NewSizeBytes>",
+            "Usage: {} <DiskNumber> <PartitionIndex> <NewSizeBytes>",
             args.first()
                 .map(String::as_str)
                 .unwrap_or("resize_partition")
@@ -24,24 +24,24 @@ fn main() {
     }
 
     let disk_number: u32 = args[1].parse().unwrap_or_else(|e| {
-        eprintln!("DiskNumber 파싱 실패: {e}");
+        eprintln!("Failed to parse DiskNumber: {e}");
         std::process::exit(2);
     });
     let partition_index: u32 = args[2].parse().unwrap_or_else(|e| {
-        eprintln!("PartitionIndex 파싱 실패: {e}");
+        eprintln!("Failed to parse PartitionIndex: {e}");
         std::process::exit(2);
     });
     let new_size_bytes: u64 = args[3].parse().unwrap_or_else(|e| {
-        eprintln!("NewSizeBytes 파싱 실패: {e}");
+        eprintln!("Failed to parse NewSizeBytes: {e}");
         std::process::exit(2);
     });
 
     let disks = disk::enumerate().unwrap_or_else(|e| {
-        eprintln!("disk::enumerate 실패: {e}");
+        eprintln!("disk::enumerate failed: {e}");
         std::process::exit(1);
     });
     let Some(target_disk) = disks.into_iter().find(|d| d.number == disk_number) else {
-        eprintln!("디스크 번호 {disk_number} 을 찾을 수 없습니다");
+        eprintln!("Disk number {disk_number} not found");
         std::process::exit(1);
     };
     let Some(target_partition) = target_disk
@@ -50,18 +50,18 @@ fn main() {
         .find(|p| p.index == partition_index)
     else {
         eprintln!(
-            "디스크 #{} 에서 파티션 #{} 을 찾을 수 없습니다",
+            "Disk #{}: partition #{} not found",
             disk_number, partition_index
         );
         std::process::exit(1);
     };
     let partition_id = target_partition.id.clone();
 
-    // 사용자에게 limits 먼저 보여주기 — plan 거부 전에 가능한 범위를 알 수 있게.
+    // Show the limits to the user first, so they know the allowed range before a plan is refused.
     let limits = match partition::query_resize_limits(&target_disk, &partition_id) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("리사이즈 한계 조회 실패: {e}");
+            eprintln!("Failed to query resize limits: {e}");
             std::process::exit(1);
         }
     };
@@ -75,7 +75,7 @@ fn main() {
     let plan = match partition::plan_resize_partition(&target_disk, &partition_id, new_size_bytes) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("plan 거부됨: {e}");
+            eprintln!("Plan refused: {e}");
             std::process::exit(1);
         }
     };
@@ -102,9 +102,9 @@ fn main() {
     println!("============");
     println!();
     if plan.new_size_bytes < plan.current_size_bytes {
-        println!("⚠ shrink — 끝쪽 데이터가 잘립니다. 백업 확인하세요.");
+        println!("⚠ shrink: data at the end will be cut off. Make sure you have a backup.");
     } else {
-        println!("ℹ extend — 뒤쪽 미할당 영역을 흡수합니다.");
+        println!("ℹ extend: absorbs the unallocated space after the partition.");
     }
     let confirmation = if plan.disk.is_system && plan.partition.is_boot {
         format!(
@@ -115,26 +115,26 @@ fn main() {
     } else {
         plan.disk.model.clone()
     };
-    print!("확인 문구를 정확히 입력하세요\n(\"{confirmation}\"): ");
+    print!("Type the confirmation phrase exactly\n(\"{confirmation}\"): ");
     let _ = io::stdout().flush();
 
     let mut buf = String::new();
     if io::stdin().lock().read_line(&mut buf).is_err() {
-        eprintln!("입력을 읽지 못했습니다");
+        eprintln!("Could not read input");
         std::process::exit(1);
     }
     let typed = buf.trim();
     if typed != confirmation {
-        eprintln!("확인 문구 불일치 — 취소합니다 (입력: {typed:?})");
+        eprintln!("Confirmation phrase mismatch, cancelling (input: {typed:?})");
         std::process::exit(1);
     }
 
-    println!("실행 중...");
+    println!("Running...");
     if let Err(e) = partition::execute_resize_partition(plan) {
-        eprintln!("실행 실패: {e}");
+        eprintln!("Execution failed: {e}");
         std::process::exit(1);
     }
-    println!("완료. 트랜잭션 로그: %LOCALAPPDATA%\\Parq\\transactions\\");
+    println!("Done. Transaction log: %LOCALAPPDATA%\\Parq\\transactions\\");
 }
 
 fn format_bytes(b: u64) -> String {

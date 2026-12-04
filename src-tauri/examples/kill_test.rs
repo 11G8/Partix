@@ -1,16 +1,16 @@
-// kill-test 하네스 (mock). docs/v2-test-infrastructure.md §3, docs/v2-checkpoint-format.md §3·§4.
+// kill-test harness (mock). docs/v2-test-infrastructure.md §3, docs/v2-checkpoint-format.md §3·§4.
 //
 //   cargo run --example kill_test
 //
-// **디스크를 건드리지 않는다.** 실제 move 엔진이 아직 없으므로, 임시 파일 위에서 "청크 복사 +
-// checkpoint" 를 mock 이동으로 돌려 하네스 메커니즘(자식 강제 종료 → 재시작 → 복구 → 무결성)을
-// 자체 검증한다. 검증하는 불변식:
+// **Does not touch any disk.** Since the real move engine doesn't exist yet, it runs "chunk copy +
+// checkpoint" as a mock move on temporary files to self-check the harness mechanism (force-kill child → restart → recover → integrity).
+// Invariants checked:
 //
-//   checkpoint write 순서(§3): (1)데이터 write → (2)flush → (3)커서(chunks_done) 기록 → fsync.
-//   어느 시점에 죽어도 재시작 시 dst 가 src 와 byte-exact 로 복구돼야 한다(멱등 재복사).
+//   checkpoint write order (§3): (1) data write → (2) flush → (3) record cursor (chunks_done) → fsync.
+//   Whenever it dies, on restart dst must be recovered byte-exact to src (idempotent re-copy).
 //
-// 한 바이너리가 부모(하네스)와 자식(mock mover)을 겸한다. PARQ_KILLTEST_CHILD=1 이면 자식.
-// 자식은 KILL_AT_CHUNK / KILL_PHASE 로 지정된 결정론적 지점에서 process::abort() → 전원 차단 모사.
+// One binary acts as both parent (harness) and child (mock mover). PARQ_KILLTEST_CHILD=1 means child.
+// The child calls process::abort() at a deterministic point given by KILL_AT_CHUNK / KILL_PHASE → simulates a power cut.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -40,17 +40,17 @@ fn main() {
     }
 }
 
-// ---------- 자식: mock 이동 (checkpoint 순서 §3) ----------
+// ---------- Child: mock move (checkpoint order §3) ----------
 
 fn child_main() {
     let src = PathBuf::from(std::env::var("KT_SRC").expect("KT_SRC"));
     let dst = PathBuf::from(std::env::var("KT_DST").expect("KT_DST"));
     let ckpt = PathBuf::from(std::env::var("KT_CKPT").expect("KT_CKPT"));
     let kill_at: Option<u64> = std::env::var("KILL_AT_CHUNK").ok().and_then(|s| s.parse().ok());
-    // "before_cursor" = 데이터 flush 후 / 커서 기록 전 (§3 의 3↔4 사이). "after_cursor" = 커서 기록 후.
+    // "before_cursor" = after the data flush / before recording the cursor (between 3↔4 in §3). "after_cursor" = after recording the cursor.
     let kill_phase = std::env::var("KILL_PHASE").unwrap_or_else(|_| "before_cursor".into());
 
-    // checkpoint 로드 → 재개 지점 결정 (§4 copying 복구).
+    // Load checkpoint → decide where to resume (§4 copying recovery).
     let mut cp: Checkpoint = fs::read_to_string(&ckpt)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -69,35 +69,35 @@ fn child_main() {
     for i in cp.chunks_done..cp.total {
         let off = i * CHUNK_BYTES as u64;
 
-        // (1) src 청크 read
+        // (1) read the src chunk
         fsrc.seek(SeekFrom::Start(off)).unwrap();
         fsrc.read_exact(&mut buf).unwrap();
 
-        // (2) dst 청크 write + (3) flush (매체 도달 확정 모사)
+        // (2) write the dst chunk + (3) flush (simulates reaching the medium)
         fdst.seek(SeekFrom::Start(off)).unwrap();
         fdst.write_all(&buf).unwrap();
         fdst.sync_all().unwrap();
 
-        // kill-point: 데이터는 flush됐지만 커서는 아직 → 재시작 시 이 청크 재복사(멱등) 검증.
+        // kill-point: data flushed but cursor not yet → checks this chunk is re-copied on restart (idempotent).
         if kill_at == Some(i) && kill_phase == "before_cursor" {
             std::process::abort();
         }
 
-        // (4) 커서 전진 + fsync (§3: 데이터 다음에 커서)
+        // (4) advance cursor + fsync (§3: cursor after data)
         cp.chunks_done = i + 1;
         write_checkpoint(&ckpt, &cp);
 
-        // kill-point: 커서까지 기록된 뒤 → 재시작 시 다음 청크부터 재개 검증.
+        // kill-point: after the cursor is recorded → checks it resumes from the next chunk on restart.
         if kill_at == Some(i) && kill_phase == "after_cursor" {
             std::process::abort();
         }
     }
-    // 정상 완료. (mock 이라 파티션 테이블 갱신 단계는 생략)
+    // Normal completion. (Mock, so the partition table update step is skipped.)
     std::process::exit(0);
 }
 
 fn write_checkpoint(path: &Path, cp: &Checkpoint) {
-    // transaction/mod.rs 의 tmp→rename→fsync 패턴 재사용 (원자적 교체).
+    // Reuses the tmp→rename→fsync pattern from transaction/mod.rs (atomic replace).
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_vec(cp).unwrap();
     let mut f = OpenOptions::new()
@@ -112,7 +112,7 @@ fn write_checkpoint(path: &Path, cp: &Checkpoint) {
     fs::rename(&tmp, path).unwrap();
 }
 
-// ---------- 부모: 하네스 ----------
+// ---------- Parent: harness ----------
 
 struct Scenario {
     name: &'static str,
@@ -129,7 +129,7 @@ fn parent_main() -> i32 {
     let dst = dir.join("dst.bin");
     let ckpt = dir.join("move.ckpt.json");
 
-    // src: 청크마다 스탬프 패턴 (오프셋/정렬 오류 검출용). dst: 0 초기화.
+    // src: stamp pattern per chunk (to detect offset/alignment errors). dst: zero-initialized.
     let src_sha = make_src(&src);
 
     let scenarios = [
@@ -145,35 +145,35 @@ fn parent_main() -> i32 {
     let mut failed = 0;
 
     for s in &scenarios {
-        // dst 리셋 + checkpoint 제거 (깨끗한 시작).
+        // Reset dst + remove checkpoint (clean start).
         zero_fill(&dst, TOTAL_CHUNKS * CHUNK_BYTES as u64);
         let _ = fs::remove_file(&ckpt);
 
-        // 1차 실행: kill-point 지정 시 자식이 abort 해야 한다.
+        // First run: if a kill-point is set, the child must abort.
         if let Some(k) = s.kill_at {
             let status = spawn_child(&exe, &src, &dst, &ckpt, Some(k), s.phase);
             if status.success() {
-                println!("  [FAIL] {}: 자식이 abort 하지 않고 정상 종료함", s.name);
+                println!("  [FAIL] {}: child exited normally instead of aborting", s.name);
                 failed += 1;
                 continue;
             }
         }
 
-        // 2차(또는 유일) 실행: kill 없이 → 복구/완주해야 한다.
+        // Second (or only) run: no kill → must recover/finish.
         let status = spawn_child(&exe, &src, &dst, &ckpt, None, s.phase);
         if !status.success() {
-            println!("  [FAIL] {}: 복구 실행이 실패 종료 ({status:?})", s.name);
+            println!("  [FAIL] {}: recovery run exited with failure ({status:?})", s.name);
             failed += 1;
             continue;
         }
 
-        // 무결성: dst == src (byte-exact).
+        // Integrity: dst == src (byte-exact).
         let dst_sha = sha256_file(&dst);
         if dst_sha == src_sha {
             println!("  [PASS] {}", s.name);
             passed += 1;
         } else {
-            println!("  [FAIL] {}: dst SHA 불일치 (복구 후 손상)", s.name);
+            println!("  [FAIL] {}: dst SHA mismatch (corrupted after recovery)", s.name);
             failed += 1;
         }
     }
@@ -202,13 +202,13 @@ fn spawn_child(
     } else {
         cmd.env_remove("KILL_AT_CHUNK");
     }
-    cmd.status().expect("자식 프로세스 spawn 실패")
+    cmd.status().expect("failed to spawn child process")
 }
 
 fn make_src(path: &Path) -> [u8; 32] {
     let mut f = File::create(path).unwrap();
     for i in 0..TOTAL_CHUNKS {
-        // 청크 i 는 (i*7+13) 값으로 채움 → 잘못된 오프셋 복사 시 SHA 불일치로 검출.
+        // Chunk i is filled with the value (i*7+13) → copying from a wrong offset is caught by a SHA mismatch.
         let val = ((i.wrapping_mul(7).wrapping_add(13)) & 0xFF) as u8;
         f.write_all(&vec![val; CHUNK_BYTES]).unwrap();
     }

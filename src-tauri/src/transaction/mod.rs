@@ -1,13 +1,13 @@
-// 트랜잭션 실행 감사 로그.
+// Transaction execution audit log.
 //
-// 모든 파괴적 작업은 begin → run_step → commit | fail 흐름을 따른다.
-// 로그는 `%LOCALAPPDATA%\Parq\transactions\<id>.json` 에 fsync 로 기록한다.
-// 크래시 후 재시작 시 `result == None` 인 로그를 찾아 사용자에게 보고할 수 있다 (V2 에서 구현).
+// Every destructive operation follows the begin → run_step → commit | fail flow.
+// Logs are written with fsync to `%LOCALAPPDATA%\Parq\transactions\<id>.json`.
+// After a crash and restart, logs with `result == None` can be found and reported to the user (to be implemented in V2).
 //
-// 시간은 unix_nanos (u128) 로 저장 — chrono 등 새 의존성 없이 직렬화 가능. 사람이 읽을 ISO-8601
-// 변환은 후속 작업에서 추가.
+// Times are stored as unix_nanos (u128), serializable without a new dependency like chrono. Human-readable ISO-8601
+// conversion will be added later.
 //
-// 테스트 / 격리: PARQ_TRANSACTIONS_DIR 환경 변수로 로그 디렉토리를 override 할 수 있다.
+// Tests / isolation: the log directory can be overridden with the PARQ_TRANSACTIONS_DIR environment variable.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -24,19 +24,19 @@ const TRANSACTIONS_DIR_ENV: &str = "PARQ_TRANSACTIONS_DIR";
 
 static TXN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// `begin` 호출에 필요한 메타데이터.
+/// Metadata needed to call `begin`.
 ///
-/// 디스크 객체 전체를 옮기는 대신 식별자만 받아 트랜잭션 모듈이 disk 모듈에 의존하지 않게
-/// 한다. 호출자 (commands / partition / fs) 가 사람이 읽을 요약을 만들어 넘긴다.
+/// Takes only identifiers instead of the whole disk object, so the transaction module doesn't depend on
+/// the disk module. The caller (commands / partition / fs) builds the human-readable summary and passes it in.
 #[derive(Debug, Clone)]
 pub struct BeginParams<'a> {
-    /// 작업 종류 — snake_case 권장. 예: `"create_partition"`, `"set_label"`.
+    /// Operation kind, snake_case recommended. E.g. `"create_partition"`, `"set_label"`.
     pub operation: &'a str,
-    /// 대상 디스크의 안정적 식별자 (`Disk::id`).
+    /// Stable identifier of the target disk (`Disk::id`).
     pub disk_id: &'a str,
-    /// 디스크 요약 (모델, 크기, 버스 등). 로그를 사람이 읽을 때 필요.
+    /// Disk summary (model, size, bus, etc.). Needed when a human reads the log.
     pub disk_summary: &'a str,
-    /// 사용자에게 미리 보여줬던 plan 요약. 사후 감사용.
+    /// The plan summary shown to the user beforehand. For later auditing.
     pub plan_summary: &'a str,
 }
 
@@ -55,7 +55,7 @@ pub struct Step {
     pub started_at_unix_nanos: u128,
     pub ended_at_unix_nanos: Option<u128>,
     pub status: StepStatus,
-    /// 에러 메시지나 추가 메타. 성공 시 None.
+    /// Error message or extra metadata. None on success.
     pub detail: Option<String>,
 }
 
@@ -69,14 +69,14 @@ pub struct TransactionLog {
     pub plan_summary: String,
     pub steps: Vec<Step>,
     pub ended_at_unix_nanos: Option<u128>,
-    /// 종료 결과. `"committed"` / `"failed: <reason>"` / `"dropped_without_finalize"` 등.
+    /// Final result. `"committed"` / `"failed: <reason>"` / `"dropped_without_finalize"`, etc.
     pub result: Option<String>,
 }
 
-/// 진행 중인 트랜잭션 핸들.
+/// Handle to an in-progress transaction.
 ///
-/// `commit` 또는 `fail` 로 끝내야 한다. 둘 다 호출하지 않은 채 drop 되면 로그가
-/// `dropped_without_finalize` 로 마감되어 디스크에 흔적이 남는다 (best-effort fsync).
+/// Must end with `commit` or `fail`. If it is dropped without either, the log is finalized as
+/// `dropped_without_finalize`, leaving a trace on disk (best-effort fsync).
 pub struct Transaction {
     log_path: PathBuf,
     log: TransactionLog,
@@ -94,10 +94,10 @@ impl Transaction {
         &self.log_path
     }
 
-    /// 단계 클로저를 실행하고 결과를 로그에 기록한다.
+    /// Runs a step closure and records the result in the log.
     ///
-    /// 시작 시점과 종료 시점에 각각 fsync 한다 — 클로저 도중 크래시되면 `Running` 상태로
-    /// 남고, 정상 종료 시 `Done` 또는 `Failed` 로 갱신된다.
+    /// fsyncs at both start and end: if a crash happens during the closure the step stays `Running`,
+    /// and on normal completion it is updated to `Done` or `Failed`.
     #[instrument(skip(self, f), fields(txn_id = %self.log.id, step = name))]
     pub fn run_step<F, T>(&mut self, name: &str, f: F) -> Result<T>
     where
@@ -130,7 +130,7 @@ impl Transaction {
         result
     }
 
-    /// 트랜잭션을 성공으로 마감.
+    /// Finalizes the transaction as successful.
     #[instrument(skip(self), fields(txn_id = %self.log.id))]
     pub fn commit(mut self) -> Result<()> {
         self.log.ended_at_unix_nanos = Some(now_unix_nanos());
@@ -141,7 +141,7 @@ impl Transaction {
         Ok(())
     }
 
-    /// 작업 실패를 기록하고 마감한다. 디스크 상태를 되돌리는 보상 작업은 수행하지 않는다.
+    /// Records the failure and finalizes. No compensating action to restore the disk state is performed.
     #[instrument(skip(self), fields(txn_id = %self.log.id))]
     pub fn fail(mut self, reason: &str) -> Result<()> {
         self.log.ended_at_unix_nanos = Some(now_unix_nanos());
@@ -152,7 +152,7 @@ impl Transaction {
         Ok(())
     }
 
-    /// 단순 직렬화 + atomic 교체 (tmp → rename) + fsync.
+    /// Simple serialization + atomic replace (tmp → rename) + fsync.
     fn write_to_disk(&self) -> Result<()> {
         let json = serde_json::to_vec_pretty(&self.log)
             .map_err(|e| ParqError::Transaction(format!("Failed to serialize log: {e}")))?;
@@ -186,7 +186,7 @@ impl Drop for Transaction {
         if !self.finalized {
             self.log.ended_at_unix_nanos = Some(now_unix_nanos());
             self.log.result = Some("dropped_without_finalize".into());
-            // best-effort — drop 경로에서 에러는 panic 화하지 않는다.
+            // best-effort: errors on the drop path are not turned into panics.
             if let Err(e) = self.write_to_disk() {
                 warn!(
                     target: "parq::transaction",
@@ -205,10 +205,10 @@ impl Drop for Transaction {
     }
 }
 
-/// 저장된 모든 트랜잭션 로그를 읽어 반환한다 (`started_at` 내림차순). **read-only**.
+/// Reads and returns all stored transaction logs (`started_at` descending). **read-only**.
 ///
-/// 손상된 파일 / JSON 파싱 실패는 스킵하고 warn 로그만 남긴다 — 한 파일이 깨졌다고 전체
-/// 목록 반환을 막지 않는다. 디렉토리 자체가 없으면 빈 배열을 반환.
+/// Corrupted files / JSON parse failures are skipped with only a warn log: one broken file doesn't
+/// prevent returning the whole list. Returns an empty array if the directory itself doesn't exist.
 #[instrument]
 pub fn list_logs() -> Result<Vec<TransactionLog>> {
     let dir = transactions_dir()?;
@@ -247,7 +247,7 @@ pub fn list_logs() -> Result<Vec<TransactionLog>> {
     Ok(logs)
 }
 
-/// 새 트랜잭션 시작. 로그 파일을 생성하고 초기 메타데이터를 fsync 한다.
+/// Starts a new transaction. Creates the log file and fsyncs the initial metadata.
 #[instrument(skip(params), fields(operation = params.operation, disk_id = params.disk_id))]
 pub fn begin(params: BeginParams<'_>) -> Result<Transaction> {
     let dir = transactions_dir()?;
@@ -311,8 +311,8 @@ fn now_unix_nanos() -> u128 {
         .unwrap_or(0)
 }
 
-/// 프로세스 내 유일성 보장: nanos 가 같아도 atomic counter 와 PID 로 분리.
-/// 외부 신뢰가 필요한 ID 가 아니므로 실제 UUID 는 사용하지 않는다.
+/// Uniqueness within the process: even with equal nanos, the atomic counter and PID tell them apart.
+/// It is not an ID that needs external trust, so a real UUID isn't used.
 fn new_txn_id() -> String {
     let nanos = now_unix_nanos();
     let pid = std::process::id();
@@ -326,11 +326,11 @@ mod tests {
 
     use super::*;
 
-    /// PARQ_TRANSACTIONS_DIR 를 만지는 테스트들 사이의 직렬화.
+    /// Serializes tests that touch PARQ_TRANSACTIONS_DIR.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-    /// 테스트마다 새 임시 디렉토리로 PARQ_TRANSACTIONS_DIR 설정.
-    /// 반환된 가드가 drop 될 때 env 를 정리하고 디렉토리도 지운다.
+    /// Sets PARQ_TRANSACTIONS_DIR to a new temporary directory for each test.
+    /// When the returned guard is dropped, it cleans up the env and deletes the directory.
     struct TempTxnDir {
         path: PathBuf,
     }
@@ -383,7 +383,7 @@ mod tests {
         assert!(log.ended_at_unix_nanos.is_none());
         assert!(log.result.is_none());
 
-        // 명시적 commit 으로 drop 핸들러 경유하지 않게 한다.
+        // Commit explicitly so it doesn't go through the drop handler.
         txn.commit().expect("commit");
     }
 
@@ -494,10 +494,10 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap();
         let _dir = TempTxnDir::new("list_logs_sorted");
 
-        // 두 트랜잭션 생성 — 두 번째가 더 최근.
+        // Create two transactions; the second is more recent.
         let t1 = begin(sample_params()).expect("t1");
         t1.commit().expect("commit t1");
-        // 살짝 대기는 불필요 — TXN_COUNTER + nanos 가 단조 증가 보장.
+        // No need to wait: TXN_COUNTER + nanos guarantee monotonic increase.
         let t2 = begin(BeginParams {
             operation: "set_label",
             ..sample_params()
@@ -516,10 +516,10 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap();
         let dir = TempTxnDir::new("list_logs_broken");
 
-        // 정상 로그 하나
+        // One valid log
         let t = begin(sample_params()).expect("begin");
         t.commit().expect("commit");
-        // 손상된 JSON 파일 하나 추가
+        // Add one corrupted JSON file
         fs::write(dir.path.join("garbage.json"), "{not valid json").expect("write garbage");
 
         let logs = list_logs().expect("ok");

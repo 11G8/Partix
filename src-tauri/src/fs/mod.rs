@@ -1,16 +1,16 @@
-// 파일시스템 작업 (포맷 / 라벨 변경).
+// File system operations (format / label change).
 //
-// V1 에서는 직접 메타데이터를 쓰지 않고 platform::powershell 을 거친다.
-// 파괴적 작업의 4단계 (plan/validate/preview/execute) 자체는 호출자 (`partition::execute_*`,
-// `commands/write.rs`) 가 책임지고, 이 모듈은 검증된 단일 동작만 노출한다.
+// In V1 metadata is never written directly; everything goes through platform::powershell.
+// The 4 stages of a destructive operation (plan/validate/preview/execute) are the caller's job
+// (`partition::execute_*`, `commands/write.rs`); this module only exposes single, validated actions.
 
 use crate::disk::FileSystemKind;
 use crate::platform::powershell;
 use crate::{ParqError, Result};
 
-/// V1 가 지원하는 포맷 대상 파일시스템.
+/// File systems V1 can format to.
 ///
-/// 다른 변형 (ReFS, EFI 등) 은 V1 에서 거부한다.
+/// Other variants (ReFS, EFI, etc.) are refused in V1.
 fn fs_to_powershell(fs: FileSystemKind) -> Result<&'static str> {
     match fs {
         FileSystemKind::Fat32 => Ok("FAT32"),
@@ -22,10 +22,10 @@ fn fs_to_powershell(fs: FileSystemKind) -> Result<&'static str> {
     }
 }
 
-/// 파일시스템별 라벨 길이 / 문자 제한 검증.
+/// Validates label length / allowed characters per file system.
 ///
-/// FAT32: 11자 이내. exFAT: 15자 이내. NTFS: 32자 이내.
-/// 모두 ASCII 영숫자 + 공백 + `-` `_` 만 허용 (V1 보수적 정책 — 인코딩 이슈 회피).
+/// FAT32: up to 11 chars. exFAT: up to 15 chars. NTFS: up to 32 chars.
+/// Only ASCII letters/digits + space + `-` `_` are allowed (conservative V1 policy, avoids encoding issues).
 pub fn validate_label(label: &str, fs: FileSystemKind) -> Result<()> {
     let max = match fs {
         FileSystemKind::Fat32 => 11,
@@ -54,10 +54,10 @@ pub fn validate_label(label: &str, fs: FileSystemKind) -> Result<()> {
     Ok(())
 }
 
-/// 드라이브 문자로 식별된 볼륨을 포맷한다. 라벨은 옵션 — 지정 시 `validate_label` 를 통과해야 한다.
+/// Formats a volume identified by its drive letter. The label is optional; if given it must pass `validate_label`.
 ///
-/// 호출자가 `safety::check_partition_destructive` 를 통과시킨 후, transaction step 안에서
-/// 호출하는 것을 가정한다. 이 함수 자체는 안전 가드를 다시 호출하지 않는다.
+/// Assumes the caller has passed `safety::check_partition_destructive` and calls this inside a
+/// transaction step. This function does not call the safety guards again.
 pub fn format_volume(letter: &str, fs: FileSystemKind, label: Option<&str>) -> Result<()> {
     if !is_single_drive_letter(letter) {
         return Err(ParqError::ValidationFailed(format!(
@@ -80,7 +80,7 @@ pub fn format_volume(letter: &str, fs: FileSystemKind, label: Option<&str>) -> R
     Ok(())
 }
 
-/// 마운트된 볼륨의 라벨만 변경한다 (포맷 없이). `Set-Volume -NewFileSystemLabel`.
+/// Changes only the label of a mounted volume (no format). `Set-Volume -NewFileSystemLabel`.
 pub fn set_volume_label(letter: &str, fs: FileSystemKind, label: &str) -> Result<()> {
     if !is_single_drive_letter(letter) {
         return Err(ParqError::ValidationFailed(format!(
@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn validate_label_rejects_non_ascii() {
-        assert!(validate_label("한글라벨", FileSystemKind::Ntfs).is_err());
+        assert!(validate_label("étiquette", FileSystemKind::Ntfs).is_err());
     }
 
     #[test]

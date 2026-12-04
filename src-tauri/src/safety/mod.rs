@@ -1,17 +1,17 @@
-// 안전 가드 / 검증 로직.
+// Safety guards / validation logic.
 //
-// V1 정책: docs/safety-model.md 참고.
-// - 외장 미디어 (USB/SD/MMC/IEEE1394 또는 IsRemovable) 만 쓰기 허용
-// - 시스템 디스크 작업은 현재 부팅 NTFS 볼륨의 Windows 온라인 리사이즈만 예외 허용
-// - 파괴적 작업 (포맷/삭제) 은 마운트 해제된 파티션만 허용
-// - V1 에는 사용자 대상 우회 플래그 (--force 등) 를 절대 추가하지 않는다
+// V1 policy: see docs/safety-model.md.
+// - Writes are only allowed on external media (USB/SD/MMC/IEEE1394 or IsRemovable)
+// - On the system disk, the only exception is online Windows resize of the running boot NTFS volume
+// - Destructive operations (format/delete) are only allowed on dismounted partitions
+// - V1 must never get a user-facing bypass flag (--force, etc.)
 //
-// 개발 전용 우회: PARQ_DEV_ALLOW_INTERNAL_DISKS=1 환경 변수가 설정되어 있으면 외장-아님
-// 디스크의 bus-type 가드만 우회한다 (시스템/읽기전용/부팅/시스템 파티션 가드는 계속 유효).
-// 이는 VM 내부 NVMe / VHD 같은 개발 환경에서만 사용 — 일반 사용자가 실수로 켤 수 없도록
-// 의도적으로 환경변수 명을 길게 잡았다. UI 노출 절대 금지.
+// Dev-only bypass: if the PARQ_DEV_ALLOW_INTERNAL_DISKS=1 environment variable is set, only the bus-type
+// guard for non-external disks is bypassed (system/read-only/boot/system-partition guards still apply).
+// This is only for dev environments like NVMe inside a VM / VHDs; the env var name is deliberately long
+// so a regular user can't turn it on by accident. Never expose it in the UI.
 //
-// 이 모듈은 read-only 다 — 디스크에 어떤 쓰기도 하지 않는다.
+// This module is read-only: it never writes anything to disk.
 
 use tracing::{instrument, warn};
 
@@ -20,7 +20,7 @@ use crate::{ParqError, Result};
 
 const DEV_BYPASS_ENV: &str = "PARQ_DEV_ALLOW_INTERNAL_DISKS";
 
-/// V2 destructive 기능(파티션 이동 / raw write) 알파 게이트 환경변수. docs/v2-charter.md §3-1·§5.
+/// Alpha gate environment variable for V2 destructive features (partition move / raw write). docs/v2-charter.md §3-1·§5.
 const V2_DESTRUCTIVE_ENV: &str = "PARQ_ENABLE_V2_DESTRUCTIVE";
 const OFFLINE_SYSTEM_MOVE_ENV: &str = "PARQ_ENABLE_OFFLINE_SYSTEM_MOVE";
 
@@ -30,8 +30,8 @@ fn env_enabled(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 개발 전용 bus-type 가드 우회가 환경변수로 활성화되어 있는지 확인.
-/// "1" 또는 "true" (대소문자 무시) 면 활성. 그 외에는 비활성.
+/// Checks whether the dev-only bus-type guard bypass is enabled via the environment variable.
+/// Enabled if "1" or "true" (case-insensitive). Disabled otherwise.
 fn dev_bypass_enabled() -> bool {
     env_enabled(DEV_BYPASS_ENV)
 }
@@ -72,23 +72,23 @@ pub fn require_offline_system_move() -> Result<()> {
     Ok(())
 }
 
-/// V1 외장 미디어 화이트리스트.
+/// V1 external-media allowlist.
 ///
-/// BusType 이 USB/SD/MMC/IEEE1394 이거나, MSFT_Disk 가 IsRemovable=true 로 보고한 디스크만 통과.
-/// 내부 SATA/NVMe 는 V2 이후 별도 검증을 거쳐 확장한다.
+/// Only disks whose BusType is USB/SD/MMC/IEEE1394, or that MSFT_Disk reports as IsRemovable=true, pass.
+/// Internal SATA/NVMe will be added after V2 with separate validation.
 #[must_use]
 pub fn is_external_media(disk: &Disk) -> bool {
     disk.bus_type.is_removable_class() || disk.is_removable
 }
 
-/// 디스크 자체가 V1 쓰기 화이트리스트를 통과하는지 검증.
+/// Checks whether the disk itself passes the V1 write allowlist.
 ///
-/// 거부 조건:
-/// 1. 시스템 디스크 (`MSFT_Disk.IsSystem` 또는 `IsBoot`)
-/// 2. 디스크가 읽기 전용으로 표시됨
-/// 3. 외장 미디어가 아님
+/// Refused when:
+/// 1. It is the system disk (`MSFT_Disk.IsSystem` or `IsBoot`)
+/// 2. The disk is marked read-only
+/// 3. It is not external media
 ///
-/// 모든 파괴적 작업의 1차 가드. 하위 단계 (`check_partition_*`) 는 이 함수를 호출한다.
+/// The primary guard for every destructive operation. Lower-level checks (`check_partition_*`) call this function.
 #[instrument(skip(disk), fields(disk_id = %disk.id, disk_number = disk.number))]
 pub fn check_disk_writable(disk: &Disk) -> Result<()> {
     let offline_system_move = offline_system_move_enabled();
@@ -133,10 +133,10 @@ pub fn check_disk_writable(disk: &Disk) -> Result<()> {
     Ok(())
 }
 
-/// 파티션의 메타데이터 변경 (라벨 변경 등) 이 허용되는지 검증.
+/// Checks whether changing a partition's metadata (label change, etc.) is allowed.
 ///
-/// `check_disk_writable` + 부팅/시스템 파티션 차단. 마운트 여부는 허용한다 — 데이터를 직접
-/// 손상시키지 않는 작업용 (예: PowerShell `Set-Volume -NewFileSystemLabel`).
+/// `check_disk_writable` + blocks boot/system partitions. Mounted partitions are allowed: for operations that
+/// don't directly damage data (e.g. PowerShell `Set-Volume -NewFileSystemLabel`).
 #[instrument(skip(disk, partition), fields(disk_id = %disk.id, partition_id = %partition.id))]
 pub fn check_partition_metadata_writable(disk: &Disk, partition: &Partition) -> Result<()> {
     check_disk_writable(disk)?;
@@ -174,11 +174,11 @@ fn check_bitlocker_writable(partition: &Partition) -> Result<()> {
     Ok(())
 }
 
-/// NTFS 리사이즈 전용 가드.
+/// Guard dedicated to NTFS resize.
 ///
-/// 일반 파티션은 기존 V1 정책대로 마운트 해제를 요구한다. 시스템 디스크에서는 Windows가
-/// 공식 지원하는 현재 부팅 NTFS 파티션의 온라인 리사이즈만 예외적으로 허용한다. EFI/MSR/
-/// Recovery 등 다른 시스템 디스크 파티션과 BitLocker 볼륨은 계속 차단한다.
+/// Regular partitions require dismounting, per the existing V1 policy. On the system disk, the only exception is
+/// the online resize of the running boot NTFS partition, which Windows officially supports. Other system disk
+/// partitions such as EFI/MSR/Recovery, and BitLocker volumes, stay blocked.
 #[instrument(skip(disk, partition), fields(disk_id = %disk.id, partition_id = %partition.id))]
 pub fn check_partition_resize_writable(disk: &Disk, partition: &Partition) -> Result<()> {
     if !disk.is_system {
@@ -203,11 +203,11 @@ pub fn check_partition_resize_writable(disk: &Disk, partition: &Partition) -> Re
     check_bitlocker_writable(partition)
 }
 
-/// 파티션의 데이터를 파괴하는 작업 (포맷 / 삭제 / 리사이즈) 이 허용되는지 검증.
+/// Checks whether operations that destroy a partition's data (format / delete / resize) are allowed.
 ///
-/// `check_partition_metadata_writable` + 마운트 해제 요구.
-/// V1 은 활성 핸들 스캔 대신 "드라이브 문자가 부여되어 있다 = 사용 중" 으로 간주한다.
-/// 더 엄격한 핸들 스캔은 V2 에서 추가.
+/// `check_partition_metadata_writable` + requires dismount.
+/// Instead of scanning active handles, V1 treats "has a drive letter = in use".
+/// A stricter handle scan will be added in V2.
 #[instrument(skip(disk, partition), fields(disk_id = %disk.id, partition_id = %partition.id))]
 pub fn check_partition_destructive(disk: &Disk, partition: &Partition) -> Result<()> {
     check_partition_metadata_writable(disk, partition)?;
@@ -261,20 +261,20 @@ pub fn check_partition_offline_system_move_lockable(
     check_bitlocker_writable(partition)
 }
 
-/// V2 destructive 기능 알파 게이트가 켜져 있는지. `PARQ_ENABLE_V2_DESTRUCTIVE` 가 "1" 또는
-/// "true"(대소문자 무시) 일 때만 true. docs/v2-charter.md §3-1·§5.
+/// Whether the V2 destructive alpha gate is on. True only when `PARQ_ENABLE_V2_DESTRUCTIVE` is "1" or
+/// "true" (case-insensitive). docs/v2-charter.md §3-1·§5.
 ///
-/// **V1 기능엔 전혀 영향 없다** — 이 게이트는 V2 파티션 이동 / raw write 경로만 판단한다.
-/// UI 노출 금지 (charter §3-1: 우연한 활성화 차단). `PARQ_DEV_ALLOW_INTERNAL_DISKS` 와 독립.
+/// **No effect at all on V1 features**: this gate only decides the V2 partition move / raw write paths.
+/// Never expose it in the UI (charter §3-1: prevents accidental activation). Independent of `PARQ_DEV_ALLOW_INTERNAL_DISKS`.
 #[must_use]
 pub fn v2_enabled() -> bool {
     env_enabled(V2_DESTRUCTIVE_ENV)
 }
 
-/// V2 destructive 경로 진입 가드. 게이트가 꺼져 있으면 즉시 거부한다.
+/// Entry guard for V2 destructive paths. Refuses immediately when the gate is off.
 ///
-/// 모든 V2 파티션 이동 / raw write 커맨드는 실제 작업 전에 이 함수를 통과해야 한다
-/// (charter §3-1). 우회 플래그는 제공하지 않는다 (charter §2 비목표).
+/// Every V2 partition move / raw write command must pass this function before doing real work
+/// (charter §3-1). No bypass flag is provided (charter §2 non-goal).
 #[instrument]
 pub fn require_v2_destructive() -> Result<()> {
     if !v2_enabled() {
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn check_disk_denies_system_disk_even_if_usb() {
-        // Windows To Go 같은 경우. is_system 이 우선.
+        // Cases like Windows To Go. is_system takes precedence.
         let mut disk = make_disk(BusType::Usb);
         disk.is_system = true;
         let err = check_disk_writable(&disk).unwrap_err();
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn metadata_change_allowed_on_mounted_usb_partition() {
-        // 라벨 변경 같은 작업은 마운트 상태에서도 허용.
+        // Operations like a label change are allowed while mounted.
         let disk = make_disk(BusType::Usb);
         let mut p = make_partition();
         p.is_in_use = true;
@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn destructive_inherits_disk_check() {
-        // 디스크 가드를 통과 못하면 destructive 도 즉시 실패해야 함.
+        // If the disk guard fails, destructive operations must fail immediately too.
         let _guard = ENV_LOCK.lock().unwrap();
         std::env::remove_var(DEV_BYPASS_ENV);
         let disk = make_disk(BusType::Nvme);

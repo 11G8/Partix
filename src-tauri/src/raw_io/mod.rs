@@ -1,15 +1,15 @@
-//! V2 raw 디스크 I/O — **read-only 파운데이션** (Phase 2 PR1–3).
+//! V2 raw disk I/O: **read-only foundation** (Phase 2 PR1–3).
 //!
-//! 근거: `docs/v2-raw-io.md`. 이 모듈은 `\\.\PhysicalDriveN` 을 **읽기 전용**으로 열어
-//! geometry 조회 + 섹터 read 만 한다. **절대 write 하지 않는다** — `WriteFile` / FSCTL write
-//! 호출이 이 파일에 등장하면 PR 거절. raw write / move 엔진은 별도 PR(charter §3-5, Phase 3).
+//! Basis: `docs/v2-raw-io.md`. This module opens `\\.\PhysicalDriveN` **read-only** and only does
+//! geometry queries + sector reads. **It never writes**: a PR that adds a `WriteFile` / FSCTL write
+//! call to this file is rejected. The raw write / move engine are separate PRs (charter §3-5, Phase 3).
 //!
-//! 안전 규칙 (docs/v2-raw-io.md §5):
-//! - 모든 `unsafe` 블록에 `// SAFETY:` 주석.
-//! - 핸들은 RAII(`RawDisk`)로 감싸 `Drop` 에서 `CloseHandle` 보장.
-//! - 정렬: `FILE_FLAG_NO_BUFFERING` — 오프셋/길이/버퍼 주소 모두 섹터 배수(§3).
+//! Safety rules (docs/v2-raw-io.md §5):
+//! - Every `unsafe` block has a `// SAFETY:` comment.
+//! - Handles are wrapped in RAII (`RawDisk`) so `Drop` guarantees `CloseHandle`.
+//! - Alignment: `FILE_FLAG_NO_BUFFERING`, so offset/length/buffer address are all sector multiples (§3).
 //!
-//! Windows 전용. 비-Windows 빌드에는 이 모듈이 컴파일되지 않는다(lib.rs 의 `#[cfg(windows)]`).
+//! Windows only. This module is not compiled on non-Windows builds (`#[cfg(windows)]` in lib.rs).
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::c_void;
@@ -27,29 +27,29 @@ use windows::Win32::System::IO::DeviceIoControl;
 
 use crate::{ParqError, Result};
 
-/// 볼륨 lock / dismount 래퍼 (write 준비, 데이터 write 아님). docs/v2-raw-io.md §4.
+/// Volume lock / dismount wrapper (write preparation, not a data write). docs/v2-raw-io.md §4.
 pub mod volume;
 
-/// raw 섹터 WRITE 프리미티브 (**파괴적**, 알파 게이트 뒤). docs/v2-raw-io.md §2.3·§5.
+/// Raw sector WRITE primitive (**destructive**, behind the alpha gate). docs/v2-raw-io.md §2.3·§5.
 pub mod write;
 
-/// 버퍼 정렬 상한. 512e(512)·4Kn(4096) 모두 커버. `FILE_FLAG_NO_BUFFERING` 요구(§3).
+/// Upper bound for buffer alignment. Covers both 512e (512) and 4Kn (4096). Required by `FILE_FLAG_NO_BUFFERING` (§3).
 const BUFFER_ALIGN: usize = 4096;
 
-/// 스트리밍 read 청크 크기(바이트). 1 MiB(§3). 섹터 배수로 내림해서 사용.
+/// Streaming read chunk size (bytes). 1 MiB (§3). Rounded down to a multiple of the sector size.
 const CHUNK_BYTES: u64 = 1024 * 1024;
 
-/// 디스크 기하. `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX` 결과에서 필요한 필드만.
+/// Disk geometry. Only the needed fields from the `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX` result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskGeometry {
-    /// 논리 섹터 크기(바이트). raw I/O 정렬의 기준 단위(§2.2).
+    /// Logical sector size (bytes). The base unit for raw I/O alignment (§2.2).
     pub logical_sector_bytes: u32,
-    /// 디스크 총 바이트 수.
+    /// Total disk size in bytes.
     pub total_bytes: u64,
 }
 
 impl DiskGeometry {
-    /// 총 논리 섹터 수.
+    /// Total number of logical sectors.
     #[must_use]
     pub fn sector_count(&self) -> u64 {
         if self.logical_sector_bytes == 0 {
@@ -60,10 +60,10 @@ impl DiskGeometry {
     }
 }
 
-/// 섹터 정렬된 힙 버퍼. `NO_BUFFERING` read 대상.
+/// Sector-aligned heap buffer. Target for `NO_BUFFERING` reads.
 ///
-/// `Vec<u8>` 은 u8 정렬(1)이라 `NO_BUFFERING` 요구(섹터/페이지 정렬)를 못 맞춘다. 그래서
-/// `alloc` 으로 4096 정렬 메모리를 직접 확보한다.
+/// `Vec<u8>` is u8-aligned (1), so it can't meet the `NO_BUFFERING` requirement (sector/page alignment).
+/// So 4096-aligned memory is allocated directly with `alloc`.
 struct AlignedBuf {
     ptr: *mut u8,
     len: usize,
@@ -75,7 +75,7 @@ impl AlignedBuf {
         debug_assert!(len > 0);
         let layout = Layout::from_size_align(len, BUFFER_ALIGN)
             .map_err(|e| ParqError::Platform(format!("Aligned buffer layout failed: {e}")))?;
-        // SAFETY: layout 의 size > 0 (호출자가 보장, chunk 는 최소 1 섹터). alloc 실패 시 null 체크.
+        // SAFETY: layout size > 0 (guaranteed by the caller, a chunk is at least 1 sector). Null-checked on alloc failure.
         let ptr = unsafe { alloc(layout) };
         if ptr.is_null() {
             return Err(ParqError::Platform(format!(
@@ -86,26 +86,26 @@ impl AlignedBuf {
     }
 
     fn as_slice(&self) -> &[u8] {
-        // SAFETY: ptr 은 new 에서 len 바이트로 유효하게 할당됨. Drop 전까지 유효. 공유 참조만 대여.
+        // SAFETY: ptr was validly allocated with len bytes in new. Valid until Drop. Only a shared borrow.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
     fn as_mut_slice(&mut self) -> &mut [u8] {
-        // SAFETY: 위와 동일. &mut self 로 배타적 대여 보장.
+        // SAFETY: same as above. &mut self guarantees an exclusive borrow.
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 }
 
 impl Drop for AlignedBuf {
     fn drop(&mut self) {
-        // SAFETY: ptr/layout 은 new 의 alloc 과 정확히 짝. 한 번만 dealloc.
+        // SAFETY: ptr/layout pair exactly with the alloc in new. Deallocated only once.
         unsafe { dealloc(self.ptr, self.layout) };
     }
 }
 
-/// 읽기 전용 raw 디스크 핸들 (RAII).
+/// Read-only raw disk handle (RAII).
 ///
-/// `open_physical_drive_readonly` 로만 생성. `Drop` 이 `CloseHandle` 을 호출해 핸들 누수를 막는다.
+/// Only created by `open_physical_drive_readonly`. `Drop` calls `CloseHandle` to prevent handle leaks.
 pub struct RawDisk {
     handle: HANDLE,
     number: u32,
@@ -126,26 +126,26 @@ impl RawDisk {
 
 impl Drop for RawDisk {
     fn drop(&mut self) {
-        // SAFETY: handle 은 CreateFileW 성공으로 얻은 유효 핸들. 한 번만 close (Drop 은 1회).
-        //         반환 에러는 무시 — Drop 경로에서 panic 화하지 않는다.
+        // SAFETY: handle is a valid handle obtained from a successful CreateFileW. Closed only once (Drop runs once).
+        //         The returned error is ignored: we don't turn it into a panic on the Drop path.
         let _ = unsafe { CloseHandle(self.handle) };
     }
 }
 
-/// `\\.\PhysicalDriveN` 을 **읽기 전용**으로 열고 geometry 를 조회한다.
+/// Opens `\\.\PhysicalDriveN` **read-only** and queries its geometry.
 ///
-/// - `GENERIC_READ` 만 요청. write 비트 없음.
-/// - `FILE_SHARE_READ | FILE_SHARE_WRITE` — 열거 도구와 공존(§2.1).
-/// - `FILE_FLAG_NO_BUFFERING` — 정렬 규칙 강제(§3).
+/// - Only requests `GENERIC_READ`. No write bits.
+/// - `FILE_SHARE_READ | FILE_SHARE_WRITE`: coexists with enumeration tools (§2.1).
+/// - `FILE_FLAG_NO_BUFFERING`: enforces the alignment rules (§3).
 ///
-/// 관리자 권한 필요. 권한 없으면 `ERROR_ACCESS_DENIED` → `Platform` 에러.
+/// Requires admin rights. Without them, `ERROR_ACCESS_DENIED` → `Platform` error.
 #[instrument]
 pub fn open_physical_drive_readonly(number: u32) -> Result<RawDisk> {
     let path = format!(r"\\.\PhysicalDrive{number}");
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
 
-    // SAFETY: wide 는 NUL 종단 UTF-16. 인자는 docs/v2-raw-io.md §2.1 대로 read-only.
-    //         반환 핸들은 아래에서 즉시 RawDisk(RAII)로 감싼다.
+    // SAFETY: wide is NUL-terminated UTF-16. Arguments are read-only as per docs/v2-raw-io.md §2.1.
+    //         The returned handle is immediately wrapped in RawDisk (RAII) below.
     let handle = unsafe {
         CreateFileW(
             PCWSTR(wide.as_ptr()),
@@ -178,12 +178,12 @@ pub fn open_physical_drive_readonly(number: u32) -> Result<RawDisk> {
     Ok(disk)
 }
 
-/// `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX` 로 논리 섹터 크기 + 총 바이트 조회. read-only.
+/// Queries the logical sector size + total bytes with `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`. read-only.
 pub(super) fn query_geometry(handle: HANDLE) -> Result<DiskGeometry> {
     let mut geo = DISK_GEOMETRY_EX::default();
     let mut returned: u32 = 0;
 
-    // SAFETY: out 버퍼는 DISK_GEOMETRY_EX 크기로 정확히 지정. read-only IOCTL(입력 버퍼 없음).
+    // SAFETY: the out buffer is sized exactly to DISK_GEOMETRY_EX. Read-only IOCTL (no input buffer).
     unsafe {
         DeviceIoControl(
             handle,
@@ -210,10 +210,10 @@ pub(super) fn query_geometry(handle: HANDLE) -> Result<DiskGeometry> {
     })
 }
 
-/// `[lba, lba+count)` 섹터를 `buf` 로 읽는다. read-only.
+/// Reads sectors `[lba, lba+count)` into `buf`. read-only.
 ///
-/// 정렬(§3): 오프셋 = `lba * sector`, 길이 = `count * sector` — 둘 다 섹터 배수. `buf` 는
-/// `AlignedBuf` 라 주소도 정렬됨. 부분 전송(§2.3) 대비 루프.
+/// Alignment (§3): offset = `lba * sector`, length = `count * sector`, both sector multiples. `buf` is an
+/// `AlignedBuf`, so its address is aligned too. Loops to handle partial transfers (§2.3).
 fn read_sectors(disk: &RawDisk, lba: u64, count: u32, buf: &mut AlignedBuf) -> Result<()> {
     let sector = disk.geometry.logical_sector_bytes as u64;
     let want = count as u64 * sector;
@@ -224,7 +224,7 @@ fn read_sectors(disk: &RawDisk, lba: u64, count: u32, buf: &mut AlignedBuf) -> R
             buf.len
         )));
     }
-    // 디스크 범위 초과 방지.
+    // Don't read past the end of the disk.
     if lba.saturating_add(count as u64) > disk.geometry.sector_count() {
         return Err(ParqError::ValidationFailed(format!(
             "Read out of range: lba={lba} count={count} > sector_count={}",
@@ -233,7 +233,7 @@ fn read_sectors(disk: &RawDisk, lba: u64, count: u32, buf: &mut AlignedBuf) -> R
     }
 
     let offset = (lba * sector) as i64;
-    // SAFETY: 유효 핸들 + FILE_BEGIN 기준 절대 오프셋(섹터 배수). 새 포인터는 필요 없어 None.
+    // SAFETY: valid handle + absolute offset from FILE_BEGIN (sector multiple). The new pointer isn't needed, so None.
     unsafe { SetFilePointerEx(disk.handle, offset, None, FILE_BEGIN) }
         .map_err(|e| map_win_err("SetFilePointerEx", &e))?;
 
@@ -242,7 +242,7 @@ fn read_sectors(disk: &RawDisk, lba: u64, count: u32, buf: &mut AlignedBuf) -> R
     while done < want {
         let mut read: u32 = 0;
         let slice = &mut buf.as_mut_slice()[done..want];
-        // SAFETY: 유효 핸들. slice 는 정렬 버퍼의 섹터 배수 오프셋(done)부터 → 주소·길이 정렬 유지.
+        // SAFETY: valid handle. slice starts at a sector-multiple offset (done) of the aligned buffer → address/length stay aligned.
         unsafe { ReadFile(disk.handle, Some(slice), Some(&mut read), None) }
             .map_err(|e| map_win_err("ReadFile", &e))?;
         if read == 0 {
@@ -255,10 +255,10 @@ fn read_sectors(disk: &RawDisk, lba: u64, count: u32, buf: &mut AlignedBuf) -> R
     Ok(())
 }
 
-/// `[start_lba, start_lba+length_sectors)` 구간을 1 MiB 청크로 스트리밍하며 `f` 에 넘긴다.
+/// Streams the range `[start_lba, start_lba+length_sectors)` in 1 MiB chunks and passes them to `f`.
 ///
-/// 해시 계산 / 값 비교를 호출자가 소유하게 해서 이 모듈이 해시 의존성(sha2 등)을 갖지 않게 한다.
-/// PR3 게이트(docs/v2-raw-io.md §7)의 SHA256 라운드트립은 호출자(example/test)가 `f` 에서 수행.
+/// The caller owns hashing / comparison, so this module has no hashing dependency (sha2 etc.).
+/// The SHA256 round-trip of the PR3 gate (docs/v2-raw-io.md §7) is done by the caller (example/test) in `f`.
 #[instrument(skip(disk, f), fields(number = disk.number))]
 pub fn for_each_chunk<F>(
     disk: &RawDisk,
@@ -286,7 +286,7 @@ where
     Ok(())
 }
 
-/// windows 에러를 ParqError 로 매핑(docs/v2-raw-io.md §6).
+/// Maps Windows errors to ParqError (docs/v2-raw-io.md §6).
 fn map_win_err(ctx: &str, e: &windows::core::Error) -> ParqError {
     const E_ACCESS_DENIED: i32 = -0x7FF8_FFFB; // 0x80070005
     const E_SHARING_VIOLATION: i32 = -0x7FF8_FFE0; // 0x80070020
@@ -306,7 +306,7 @@ fn map_win_err(ctx: &str, e: &windows::core::Error) -> ParqError {
 mod tests {
     use super::*;
 
-    // 디스크 없이 검증 가능한 순수 로직만. raw 핸들 테스트는 VHD 통합 테스트(Phase 1 하네스) 소관.
+    // Only pure logic that can be tested without a disk. Raw handle tests belong to the VHD integration tests (Phase 1 harness).
 
     #[test]
     fn sector_count_divides_total() {
@@ -339,7 +339,7 @@ mod tests {
     fn aligned_buf_is_sector_aligned_and_usable() {
         let mut buf = AlignedBuf::new(4096).expect("alloc");
         assert_eq!(buf.ptr as usize % BUFFER_ALIGN, 0, "buffer is not aligned");
-        // 쓰기/읽기 라운드트립으로 유효 메모리 확인.
+        // Check the memory is valid with a write/read round-trip.
         buf.as_mut_slice()[0] = 0xAB;
         buf.as_mut_slice()[4095] = 0xCD;
         assert_eq!(buf.as_slice()[0], 0xAB);

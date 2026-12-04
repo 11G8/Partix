@@ -1,15 +1,15 @@
-//! V2 파티션 이동 엔진 (Phase 3). **파괴적.**
+//! V2 partition move engine (Phase 3). **Destructive.**
 //!
-//! `docs/v2-move-algorithm.md`(방향/겹침) + `docs/v2-checkpoint-format.md`(write 순서/복구)를 구현한다.
-//! src 영역을 dst 영역으로 raw 청크 복사하고, checkpoint 로 중단-재개를 지원하며, 이동 후
-//! SHA256 라운드트립(charter §3-7)을 검증한다.
+//! Implements `docs/v2-move-algorithm.md` (direction/overlap) + `docs/v2-checkpoint-format.md` (write order/recovery).
+//! Copies the src region to the dst region in raw chunks, supports interrupt-and-resume via a checkpoint,
+//! and verifies a SHA256 round-trip after the move (charter §3-7).
 //!
-//! 안전: `raw_io::write::open_writable` 가 알파 게이트(`PARQ_ENABLE_V2_DESTRUCTIVE`) + 디스크
-//! 가드(시스템 디스크 차단)를 강제한다. 자동 테스트는 VHD 에서만(charter §3-3).
+//! Safety: `raw_io::write::open_writable` enforces the alpha gate (`PARQ_ENABLE_V2_DESTRUCTIVE`) + the disk
+//! guard (system disk blocked). Automated tests only run on VHDs (charter §3-3).
 //!
-//! ⚠ 현재 범위: **영역(region) 이동 + checkpoint + 라운드트립**. 파티션 테이블 갱신과 인접 파티션
-//! 무변경 검증(charter §3-6)은 이 위에 얹는 다음 계층(별도 작업). 즉 이 엔진만으로는 아직 "완결된
-//! 파티션 이동"이 아니라, 그 핵심 데이터 이동 프리미티브다.
+//! ⚠ Current scope: **region move + checkpoint + round-trip**. Updating the partition table and verifying
+//! that neighbouring partitions are unchanged (charter §3-6) is the next layer on top (separate work). So this
+//! engine alone is not yet a "complete partition move"; it is the core data-move primitive.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -26,21 +26,21 @@ use crate::{disk, safety, ParqError, Result};
 mod ntfs_boot;
 mod partition_table;
 
-/// 청크 크기(바이트). 1 MiB. 섹터 배수로 내림해 사용.
+/// Chunk size (bytes). 1 MiB. Rounded down to a multiple of the sector size.
 const CHUNK_BYTES: u64 = 1024 * 1024;
 const PARTITION_DATA_START_BYTES: u64 = 1024 * 1024;
 
-/// 복사 방향 (docs/v2-move-algorithm.md §2).
+/// Copy direction (docs/v2-move-algorithm.md §2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
-    /// 첫 청크부터 (non-overlap 기본, 또는 dst < src 인 겹침).
+    /// From the first chunk (default when not overlapping, or overlapping with dst < src).
     Forward,
-    /// 마지막 청크부터 (dst > src 인 겹침 — 자기잠식 방지).
+    /// From the last chunk (overlapping with dst > src, to avoid overwriting data not yet copied).
     Backward,
 }
 
-/// 두 동일 길이 영역이 겹치는가.
+/// Whether two regions of the same length overlap.
 #[must_use]
 fn ranges_overlap(a_lba: u64, b_lba: u64, len: u64) -> bool {
     let a_end = a_lba.saturating_add(len);
@@ -48,7 +48,7 @@ fn ranges_overlap(a_lba: u64, b_lba: u64, len: u64) -> bool {
     a_lba < b_end && b_lba < a_end
 }
 
-/// 방향 결정 (move-algorithm §2): 겹치고 dst>src → backward, 그 외 forward.
+/// Direction choice (move-algorithm §2): overlapping and dst>src → backward, otherwise forward.
 #[must_use]
 fn decide_direction(src_lba: u64, dst_lba: u64, len: u64) -> Direction {
     if ranges_overlap(src_lba, dst_lba, len) && dst_lba > src_lba {
@@ -97,8 +97,8 @@ fn ensure_checkpoint_on_other_disk(path: &Path, target_disk_number: u32) -> Resu
     Ok(())
 }
 
-/// 진행 인덱스 `i`(0-based, 방향순) → 영역 시작으로부터의 (섹터 오프셋, 이 청크의 섹터 수).
-/// forward 는 앞에서부터, backward 는 뒤에서부터 물리 청크를 고른다. 나머지 청크는 마지막 물리 청크.
+/// Progress index `i` (0-based, in direction order) → (sector offset from the region start, sectors in this chunk).
+/// Forward picks physical chunks from the front, backward from the back. The remainder chunk is the last physical chunk.
 fn chunk_at(
     i: u64,
     chunks_total: u64,
@@ -127,7 +127,7 @@ fn physical_chunk_was_copied(
     }
 }
 
-/// 이동 계획 (read-only 로 계산).
+/// Move plan (computed read-only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovePlan {
     pub disk_number: u32,
@@ -137,7 +137,7 @@ pub struct MovePlan {
     pub direction: Direction,
 }
 
-/// checkpoint (docs/v2-checkpoint-format.md §2). 이동 대상과 **다른 디스크**에 저장해야 한다(§3).
+/// Checkpoint (docs/v2-checkpoint-format.md §2). Must be stored on a **different disk** from the move target (§3).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Checkpoint {
     log_format_version: u32,
@@ -145,13 +145,13 @@ struct Checkpoint {
     chunk_sectors: u64,
     chunks_total: u64,
     chunks_done: u64,
-    /// 이동 전 src 영역 SHA256(hex). 첫 실행에서 write 이전에 계산해 고정.
+    /// SHA256 (hex) of the src region before the move. Computed and pinned before any write on the first run.
     src_sha256: Option<String>,
-    /// 복사/검증/테이블 갱신 단계 또는 "done" | "done_boot_metadata".
+    /// Copy/verify/table-update phase, or "done" | "done_boot_metadata".
     phase: String,
 }
 
-/// 이동 결과.
+/// Move result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveOutcome {
     pub sha256: String,
@@ -170,7 +170,7 @@ pub enum MoveEvent {
     AfterTableWriteFlushed,
 }
 
-/// 이동 계획 계산 (read-only). 알파 게이트 통과 필수.
+/// Computes the move plan (read-only). Requires the alpha gate.
 #[instrument]
 pub fn plan_move(
     disk_number: u32,
@@ -194,9 +194,9 @@ pub fn plan_move(
     })
 }
 
-/// 이동 실행 (checkpoint 재개 지원). `progress(chunks_done, chunks_total)` 는 매 청크 커서 기록
-/// 후 호출된다(진행률/ETA + 테스트의 kill 주입점). checkpoint 는 이동 대상과 **다른 디스크**의
-/// 파일이어야 한다(§3 복구 전제).
+/// Runs the move (supports resuming from a checkpoint). `progress(chunks_done, chunks_total)` is called after
+/// each chunk cursor is recorded (progress/ETA + the kill injection point for tests). The checkpoint must be
+/// a file on a **different disk** from the move target (§3 recovery premise).
 #[instrument(skip(progress), fields(disk = plan.disk_number, dir = ?plan.direction))]
 pub fn execute_move<P>(
     plan: &MovePlan,
@@ -225,7 +225,7 @@ where
     safety::require_v2_destructive()?;
     ensure_checkpoint_on_other_disk(checkpoint_path, plan.disk_number)?;
 
-    // 알파 게이트 + 디스크 가드는 open_writable 안에서 강제된다.
+    // The alpha gate + disk guard are enforced inside open_writable.
     let disk = open_writable(plan.disk_number)?;
     let geo = disk.geometry();
     let sector = geo.logical_sector_bytes as u64;
@@ -236,7 +236,7 @@ where
     let chunk_sectors = choose_chunk_sectors(plan, base_chunk_sectors);
     let chunks_total = plan.length_sectors.div_ceil(chunk_sectors);
 
-    // 범위 검증: src/dst 어느 쪽도 디스크를 넘지 않는다.
+    // Range check: neither src nor dst may go past the end of the disk.
     let max_end = plan
         .src_lba
         .max(plan.dst_lba)
@@ -248,10 +248,10 @@ where
         )));
     }
 
-    // checkpoint 로드 또는 초기화.
+    // Load or initialize the checkpoint.
     let (mut cp, resumed) = match load_checkpoint(checkpoint_path)? {
         Some(existing) => {
-            // 재개: plan 이 일치해야 한다(다른 이동의 checkpoint 오용 방지).
+            // Resume: the plan must match (prevents misusing another move's checkpoint).
             if existing.log_format_version != 2 || existing.plan != *plan {
                 return Err(ParqError::ValidationFailed(
                     "Checkpoint plan does not match the request; it may belong to a different move".into(),
@@ -282,8 +282,8 @@ where
         ),
     };
 
-    // src SHA256 를 write 이전에 확정 (charter §3-7 라운드트립 기준값).
-    // 겹침 이동에서 src 가 부분 훼손되기 전에 반드시 계산돼야 하므로 첫 write 전에.
+    // Pin the src SHA256 before any write (charter §3-7 round-trip reference value).
+    // In an overlapping move src gets partly overwritten, so this must be computed before the first write.
     if cp.src_sha256.is_none() {
         if cp.chunks_done != 0 {
             return Err(ParqError::ValidationFailed(
@@ -320,7 +320,7 @@ where
         );
     }
 
-    // 청크 복사 (방향순) — checkpoint write 순서(§3): read → write(+flush) → 커서 기록(+fsync).
+    // Chunk copy (in direction order). Checkpoint write order (§3): read → write(+flush) → record cursor(+fsync).
     let mut buf = vec![0u8; (chunk_sectors * sector) as usize];
     while cp.chunks_done < cp.chunks_total {
         let i = cp.chunks_done;
@@ -335,7 +335,7 @@ where
         let slice = &mut buf[..bytes];
 
         disk.read_sectors(plan.src_lba + offset, slice)?; // (1)
-        disk.write_sectors(plan.dst_lba + offset, slice)?; // (2)+(3) write_sectors 가 flush 포함
+        disk.write_sectors(plan.dst_lba + offset, slice)?; // (2)+(3) write_sectors includes the flush
         on_event(MoveEvent::DataFlushed {
             chunk: i + 1,
             total: cp.chunks_total,
@@ -349,7 +349,7 @@ where
         });
     }
 
-    // 라운드트립 검증 (§3-7): dst 영역 SHA256 == 이동 전 src SHA256.
+    // Round-trip verification (§3-7): dst region SHA256 == src SHA256 before the move.
     cp.phase = "verifying".into();
     write_checkpoint(checkpoint_path, &cp)?;
     let src_sha = cp
@@ -383,7 +383,7 @@ where
     })
 }
 
-/// 완결된 파티션 이동 결과.
+/// Result of a complete partition move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MovePartitionOutcome {
     pub data: MoveOutcome,
@@ -399,17 +399,17 @@ enum MoveMode {
     OfflineSystem,
 }
 
-/// **완결된 파티션 이동**: 데이터 이동 + 인접 무변경 검증 + 파티션 테이블 갱신.
+/// **Complete partition move**: data move + unchanged-neighbour verification + partition table update.
 ///
-/// 길이는 파티션 테이블에서 읽어온다(호출자가 지정하지 않는다). 순서(charter 안전 모델):
-/// 1. 알파 게이트 + 디스크 가드(`open_writable`) + 파티션 가드(부팅/시스템/마운트 거부).
-/// 2. dst 가 다른 파티션과 겹치지 않는(free) 영역인지 검증.
-/// 3. **인접 파티션 SHA256 스냅샷**(charter §3-6).
-/// 4. 데이터 이동(checkpoint + 라운드트립).
-/// 5. 인접 파티션 무변경 재확인 — 변경됐으면 테이블 미갱신(원본 src 보존).
-/// 6. **모두 통과한 뒤에만** 파티션 테이블의 시작 LBA 갱신.
+/// The length is read from the partition table (the caller does not choose it). Order (charter safety model):
+/// 1. Alpha gate + disk guard (`open_writable`) + partition guard (refuse boot/system/mounted).
+/// 2. Verify dst is a free region that doesn't overlap any other partition.
+/// 3. **SHA256 snapshot of neighbouring partitions** (charter §3-6).
+/// 4. Data move (checkpoint + round-trip).
+/// 5. Re-check neighbours are unchanged; if they changed, don't update the table (original src preserved).
+/// 6. Update the partition table's start LBA **only after everything passed**.
 ///
-/// MBR primary 및 GPT primary/backup 파티션 테이블을 지원한다.
+/// Supports MBR primary and GPT primary/backup partition tables.
 #[instrument(skip(checkpoint_path))]
 pub fn move_partition(
     disk_number: u32,
@@ -596,7 +596,7 @@ where
         safety::require_offline_system_move()?;
     }
 
-    let disk = open_writable(disk_number)?; // 알파 게이트 + 디스크 가드
+    let disk = open_writable(disk_number)?; // alpha gate + disk guard
     let sector = disk.geometry().logical_sector_bytes as u64;
     if sector == 0 {
         return Err(ParqError::Platform("Logical sector size is 0".into()));
@@ -683,7 +683,7 @@ where
         ntfs_boot::validate_move_source(&disk, src_start_lba, new_start_lba, length_sectors)?;
     }
 
-    // dst 가 다른 파티션과 겹치지 않는지(자기 자신은 겹침 허용 — overlap 이동).
+    // Check dst doesn't overlap another partition (overlapping itself is allowed: overlap move).
     let dst_end = new_start_lba.saturating_add(length_sectors);
     for p in &layout.partitions {
         let p_start = p.offset_bytes / sector;
@@ -699,14 +699,14 @@ where
         }
     }
 
-    // 인접 파티션 무변경 스냅샷 (charter §3-6).
+    // Unchanged-neighbour snapshot (charter §3-6).
     let adjacent_before = hash_others(&disk, layout, src_start_lba, sector)?;
 
-    // 데이터 이동 (checkpoint + 라운드트립).
+    // Data move (checkpoint + round-trip).
     let plan = plan_move(disk_number, src_start_lba, new_start_lba, length_sectors)?;
     let data = execute_move_with_events(&plan, checkpoint_path, &mut on_event)?;
 
-    // 인접 무변경 재확인.
+    // Re-check neighbours are unchanged.
     let adjacent_after = hash_others(&disk, layout, src_start_lba, sector)?;
     if adjacent_before != adjacent_after {
         return Err(ParqError::ValidationFailed(
@@ -716,7 +716,7 @@ where
         ));
     }
 
-    // 데이터/무결성/인접 검증 모두 통과 → 파티션 테이블 갱신.
+    // Data/integrity/neighbour checks all passed → update the partition table.
     let mut checkpoint = load_checkpoint(checkpoint_path)?
         .ok_or_else(|| ParqError::Transaction("No move checkpoint found".into()))?;
     checkpoint.phase = match layout.partition_style {
@@ -988,7 +988,7 @@ fn finish_table_write_recovery(
     })
 }
 
-/// 이동 대상(exclude_start_lba)을 뺀 나머지 파티션들의 (id, SHA256) 목록. 정렬. 인접 무변경 검증용.
+/// (id, SHA256) list of all partitions except the move target (exclude_start_lba). Sorted. For the unchanged-neighbour check.
 fn hash_others(
     disk: &WritableDisk,
     layout: &disk::Disk,
@@ -1013,7 +1013,7 @@ fn hash_others(
     Ok(out)
 }
 
-/// 영역 SHA256(hex). read-only.
+/// SHA256 (hex) of a region. read-only.
 fn hash_region(
     disk: &WritableDisk,
     start_lba: u64,
@@ -1080,7 +1080,7 @@ fn load_checkpoint(path: &Path) -> Result<Option<Checkpoint>> {
     }
 }
 
-/// tmp → rename → fsync 원자적 교체 (transaction/mod.rs 패턴).
+/// Atomic replace via tmp → rename → fsync (same pattern as transaction/mod.rs).
 fn write_checkpoint(path: &Path, cp: &Checkpoint) -> Result<()> {
     let json = serde_json::to_vec_pretty(cp)
         .map_err(|e| ParqError::Transaction(format!("Failed to serialize checkpoint: {e}")))?;
@@ -1152,7 +1152,7 @@ mod tests {
     #[test]
     fn overlap_detection() {
         assert!(ranges_overlap(0, 5, 10)); // [0,10) vs [5,15)
-        assert!(!ranges_overlap(0, 10, 10)); // [0,10) vs [10,20) 인접, 안 겹침
+        assert!(!ranges_overlap(0, 10, 10)); // [0,10) vs [10,20) adjacent, no overlap
         assert!(!ranges_overlap(0, 100, 10));
         assert!(ranges_overlap(100, 95, 10));
     }
@@ -1161,7 +1161,7 @@ mod tests {
     fn direction_rules() {
         // non-overlap → forward
         assert_eq!(decide_direction(0, 1000, 10), Direction::Forward);
-        // overlap, dst > src → backward (자기잠식 방지)
+        // overlap, dst > src → backward (avoids overwriting uncopied data)
         assert_eq!(decide_direction(0, 5, 10), Direction::Backward);
         // overlap, dst < src → forward
         assert_eq!(decide_direction(100, 95, 10), Direction::Forward);
@@ -1284,13 +1284,13 @@ mod tests {
         assert_eq!(total, 3);
         assert_eq!(chunk_at(0, total, 10, 4, Direction::Forward), (0, 4));
         assert_eq!(chunk_at(1, total, 10, 4, Direction::Forward), (4, 4));
-        assert_eq!(chunk_at(2, total, 10, 4, Direction::Forward), (8, 2)); // 나머지
+        assert_eq!(chunk_at(2, total, 10, 4, Direction::Forward), (8, 2)); // remainder
     }
 
     #[test]
     fn chunk_at_backward_covers_all_from_end() {
         let total = 10u64.div_ceil(4); // 3
-                                       // backward: i=0 → 마지막 물리 청크(offset 8, 2섹터), i=2 → 첫 청크
+                                       // backward: i=0 → last physical chunk (offset 8, 2 sectors), i=2 → first chunk
         assert_eq!(chunk_at(0, total, 10, 4, Direction::Backward), (8, 2));
         assert_eq!(chunk_at(1, total, 10, 4, Direction::Backward), (4, 4));
         assert_eq!(chunk_at(2, total, 10, 4, Direction::Backward), (0, 4));
@@ -1298,7 +1298,7 @@ mod tests {
 
     #[test]
     fn chunk_at_union_is_full_region() {
-        // forward/backward 모두 전체 영역을 정확히 한 번씩 덮는지(합집합=전체, 중복 없음).
+        // Both forward and backward cover the whole region exactly once (union = whole, no duplicates).
         for dir in [Direction::Forward, Direction::Backward] {
             let (len, chunk) = (37u64, 8u64);
             let total = len.div_ceil(chunk);

@@ -1,10 +1,10 @@
-// V2 destructive Tauri commands — 파티션 이동. **알파 게이트 뒤에서만.**
+// V2 destructive Tauri commands: partition move. **Only behind the alpha gate.**
 //
-// docs/v2-charter.md §3-1: 모든 V2 destructive 는 PARQ_ENABLE_V2_DESTRUCTIVE 없이는 거부된다.
-// move_engine 이 이를 강제하므로 여기서는 얇게 래핑만 한다. UI 는 v2_destructive_enabled 로
-// 게이트 상태를 확인해 이동 UI 노출 여부를 결정한다.
+// docs/v2-charter.md §3-1: every V2 destructive operation is refused without PARQ_ENABLE_V2_DESTRUCTIVE.
+// move_engine enforces this, so this is only a thin wrapper. The UI checks the gate state with
+// v2_destructive_enabled to decide whether to show the move UI.
 //
-// plan/execute 분리는 다른 커맨드와 동일 — plan 으로 미리보기(방향/오프셋/길이) 후 execute.
+// Same plan/execute split as the other commands: preview with plan (direction/offset/length), then execute.
 
 use serde::Serialize;
 use tracing::{error, instrument};
@@ -13,7 +13,7 @@ use tracing::{error, instrument};
 use crate::disk;
 use crate::ParqError;
 
-/// 프론트엔드로 보내는 이동 plan 미리보기(방향/오프셋/길이). camelCase.
+/// Move plan preview sent to the frontend (direction/offset/length). camelCase.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovePlanDto {
@@ -25,7 +25,7 @@ pub struct MovePlanDto {
     pub summary: String,
 }
 
-/// 이동 실행 결과. camelCase.
+/// Move execution result. camelCase.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveResultDto {
@@ -37,14 +37,14 @@ pub struct MoveResultDto {
     pub resumed: bool,
 }
 
-/// V2 destructive 알파 게이트가 켜져 있는지. UI 가 이동 컨트롤 노출 여부를 결정하는 데 쓴다.
+/// Whether the V2 destructive alpha gate is on. The UI uses it to decide whether to show move controls.
 #[tauri::command]
 #[instrument]
 pub async fn v2_destructive_enabled() -> bool {
     crate::safety::v2_enabled()
 }
 
-/// 파티션 이동 plan 미리보기. 알파 게이트 통과 필수(비활성 시 거부). **디스크에 쓰지 않는다.**
+/// Partition move plan preview. Requires the alpha gate (refused when disabled). **Does not write to disk.**
 #[tauri::command]
 #[instrument]
 pub async fn plan_move_partition(
@@ -64,8 +64,8 @@ pub async fn plan_move_partition(
         })
 }
 
-/// 파티션 이동 실행. **파괴적.** move_engine 이 알파 게이트 + 디스크/파티션 가드 + 인접 무변경
-/// 검증 + checkpoint + 라운드트립을 강제한다.
+/// Runs a partition move. **Destructive.** move_engine enforces the alpha gate + disk/partition guards +
+/// unchanged-neighbour verification + checkpoint + round-trip.
 #[tauri::command]
 #[instrument]
 pub async fn execute_move_partition_dangerous(
@@ -104,7 +104,7 @@ fn resolve(
         .find(|p| p.id == partition_id)
         .ok_or_else(|| ParqError::ValidationFailed(format!("Partition {partition_id} not found")))?;
 
-    // 섹터 크기: raw geometry 로 조회(관리자 권한 필요 — 이동엔 어차피 필요).
+    // Sector size: queried from the raw geometry (needs admin rights, which a move needs anyway).
     let rd = crate::raw_io::open_physical_drive_readonly(d.number)?;
     let sector = rd.geometry().logical_sector_bytes as u64;
     if sector == 0 {
@@ -178,8 +178,8 @@ fn run_execute(_: &str, _: &str, _: u64) -> Result<MoveResultDto, ParqError> {
     Err(ParqError::NotImplemented("Partition move (Windows only)"))
 }
 
-/// checkpoint 파일 경로. 이동 대상과 **다른 디스크**여야 하므로 시스템 디스크의 LOCALAPPDATA 에.
-/// docs/v2-checkpoint-format.md §3. 안정적 이름 → 같은 파티션 재이동 재개 가능.
+/// Checkpoint file path. It must be on a **different disk** from the move target, so it goes in LOCALAPPDATA on the system disk.
+/// docs/v2-checkpoint-format.md §3. Stable name → a repeated move of the same partition can resume.
 #[cfg(windows)]
 fn checkpoint_path(partition_id: &str) -> Result<std::path::PathBuf, ParqError> {
     let local = std::env::var("LOCALAPPDATA").map_err(|_| {

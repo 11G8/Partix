@@ -1,15 +1,15 @@
-// 파티션 생성 4단계 (plan → validate → preview → execute) 의 CLI 테스트 하네스.
-// frontend UI 작업 전 backend 만으로 Disk #1 같은 테스트 디스크에서 검증하기 위한 도구.
+// CLI test harness for the 4 stages of partition creation (plan → validate → preview → execute).
+// A tool to validate the backend alone on a test disk such as Disk #1, before the frontend UI work.
 //
-// 사용법:
+// Usage:
 //   PARQ_DEV_ALLOW_INTERNAL_DISKS=1 \
 //     cargo run --example create_partition -- <DiskNumber> <Size> <FS> [Label]
 //
-//   <Size> = "max" 또는 바이트 수
+//   <Size> = "max" or a number of bytes
 //   <FS>   = FAT32 | exFAT | NTFS
 //
-// 실행 직전에 디스크 모델명을 타이핑해서 확인해야 진행 — safety-model.md 의 "preview 단계
-// 명시적 확인" 정책을 CLI 에서도 강제한다.
+// Before running, you must type the disk model to confirm. This enforces the "explicit confirmation at
+// the preview stage" policy from safety-model.md in the CLI too.
 
 use std::io::{self, BufRead, Write};
 
@@ -20,7 +20,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 4 || args.len() > 5 {
         eprintln!(
-            "사용법: {} <DiskNumber> <max|bytes> <FAT32|exFAT|NTFS> [Label]",
+            "Usage: {} <DiskNumber> <max|bytes> <FAT32|exFAT|NTFS> [Label]",
             args.first().map(String::as_str).unwrap_or("create_partition")
         );
         std::process::exit(2);
@@ -29,41 +29,41 @@ fn main() {
     let disk_number: u32 = match args[1].parse() {
         Ok(n) => n,
         Err(e) => {
-            eprintln!("DiskNumber 파싱 실패: {e}");
+            eprintln!("Failed to parse DiskNumber: {e}");
             std::process::exit(2);
         }
     };
 
     let size_request = parse_size(&args[2]).unwrap_or_else(|e| {
-        eprintln!("크기 파싱 실패: {e}");
+        eprintln!("Failed to parse size: {e}");
         std::process::exit(2);
     });
 
     let file_system = parse_fs(&args[3]).unwrap_or_else(|e| {
-        eprintln!("파일시스템 파싱 실패: {e}");
+        eprintln!("Failed to parse file system: {e}");
         std::process::exit(2);
     });
 
     let label = args.get(4).cloned();
 
-    // Step 1: 디스크 enumerate, 대상 찾기
+    // Step 1: enumerate disks, find the target
     let disks = match disk::enumerate() {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("disk::enumerate 실패: {e}");
+            eprintln!("disk::enumerate failed: {e}");
             std::process::exit(1);
         }
     };
     let Some(target) = disks.into_iter().find(|d| d.number == disk_number) else {
-        eprintln!("디스크 번호 {disk_number} 을 찾을 수 없습니다");
+        eprintln!("Disk number {disk_number} not found");
         std::process::exit(1);
     };
 
-    // Step 2 & 3: plan 생성 (safety guard 포함, read-only)
+    // Step 2 & 3: build the plan (includes the safety guard, read-only)
     let plan = match partition::plan_create_partition(&target, size_request, file_system, label) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("plan 거부됨: {e}");
+            eprintln!("Plan refused: {e}");
             std::process::exit(1);
         }
     };
@@ -84,14 +84,14 @@ fn main() {
     println!("file system     : {:?}", plan.file_system);
     println!(
         "label           : {}",
-        plan.label.as_deref().unwrap_or("(없음)")
+        plan.label.as_deref().unwrap_or("(none)")
     );
     println!("initialize GPT  : {}", plan.initialize_as_gpt);
     println!("summary         : {}", plan.summary);
     println!("============");
     println!();
     print!(
-        "이 작업을 실행하려면 디스크 모델명을 정확히 입력하세요\n(\"{}\"): ",
+        "To run this operation, type the disk model exactly\n(\"{}\"): ",
         plan.disk.model
     );
     let _ = io::stdout().flush();
@@ -99,22 +99,22 @@ fn main() {
     let mut buf = String::new();
     let stdin = io::stdin();
     if stdin.lock().read_line(&mut buf).is_err() {
-        eprintln!("입력을 읽지 못했습니다");
+        eprintln!("Could not read input");
         std::process::exit(1);
     }
     let typed = buf.trim();
     if typed != plan.disk.model {
-        eprintln!("모델명 불일치 — 취소합니다 (입력: {typed:?})");
+        eprintln!("Model mismatch, cancelling (input: {typed:?})");
         std::process::exit(1);
     }
 
     // Step 4: execute
-    println!("실행 중...");
+    println!("Running...");
     if let Err(e) = partition::execute_create_partition(plan) {
-        eprintln!("실행 실패: {e}");
+        eprintln!("Execution failed: {e}");
         std::process::exit(1);
     }
-    println!("완료. 트랜잭션 로그: %LOCALAPPDATA%\\Parq\\transactions\\");
+    println!("Done. Transaction log: %LOCALAPPDATA%\\Parq\\transactions\\");
 }
 
 fn parse_size(s: &str) -> Result<SizeRequest, String> {
@@ -131,7 +131,7 @@ fn parse_fs(s: &str) -> Result<FileSystemKind, String> {
         "FAT32" => Ok(FileSystemKind::Fat32),
         "EXFAT" => Ok(FileSystemKind::ExFat),
         "NTFS" => Ok(FileSystemKind::Ntfs),
-        other => Err(format!("지원하지 않는 파일시스템: {other}")),
+        other => Err(format!("Unsupported file system: {other}")),
     }
 }
 

@@ -55,34 +55,34 @@ mod windows_main {
 
     fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
         let text = fs::read_to_string(path).map_err(|error| {
-            ParqError::Platform(format!("{} 읽기 실패: {error}", path.display()))
+            ParqError::Platform(format!("Failed to read {}: {error}", path.display()))
         })?;
         serde_json::from_str(&text)
-            .map_err(|error| ParqError::ValidationFailed(format!("JSON 파싱 실패: {error}")))
+            .map_err(|error| ParqError::ValidationFailed(format!("Failed to parse JSON: {error}")))
     }
 
     fn write_state(path: &Path, state: &State) -> Result<()> {
         let parent = path.parent().ok_or_else(|| {
-            ParqError::ValidationFailed("state 경로에 부모 디렉터리가 없습니다".into())
+            ParqError::ValidationFailed("The state path has no parent directory".into())
         })?;
         fs::create_dir_all(parent)
-            .map_err(|error| ParqError::Platform(format!("state 디렉터리 생성 실패: {error}")))?;
+            .map_err(|error| ParqError::Platform(format!("Failed to create state directory: {error}")))?;
         let bytes = serde_json::to_vec_pretty(state)
-            .map_err(|error| ParqError::Platform(format!("state 직렬화 실패: {error}")))?;
+            .map_err(|error| ParqError::Platform(format!("Failed to serialize state: {error}")))?;
         let temporary = path.with_extension("json.tmp");
         let mut file = OpenOptions::new()
             .create(true)
             .truncate(true)
             .write(true)
             .open(&temporary)
-            .map_err(|error| ParqError::Platform(format!("state tmp 생성 실패: {error}")))?;
+            .map_err(|error| ParqError::Platform(format!("Failed to create state tmp file: {error}")))?;
         file.write_all(&bytes)
-            .map_err(|error| ParqError::Platform(format!("state 쓰기 실패: {error}")))?;
+            .map_err(|error| ParqError::Platform(format!("Failed to write state: {error}")))?;
         file.sync_all()
-            .map_err(|error| ParqError::Platform(format!("state fsync 실패: {error}")))?;
+            .map_err(|error| ParqError::Platform(format!("State fsync failed: {error}")))?;
         drop(file);
         fs::rename(&temporary, path)
-            .map_err(|error| ParqError::Platform(format!("state rename 실패: {error}")))?;
+            .map_err(|error| ParqError::Platform(format!("State rename failed: {error}")))?;
         Ok(())
     }
 
@@ -122,7 +122,7 @@ mod windows_main {
             Ok("before_shrink")
         } else {
             Err(ParqError::ValidationFailed(format!(
-                "preflight 원본 크기가 request의 축소 전/후 크기와 모두 다릅니다: actual={actual}, before={before}, after={after}"
+                "Preflight source size matches neither the request's before- nor after-shrink size: actual={actual}, before={before}, after={after}"
             )))
         }
     }
@@ -132,7 +132,7 @@ mod windows_main {
             (true, false) => Ok(ResumeAction::Move),
             (false, true) => Ok(ResumeAction::PatchNtfsBoot),
             _ => Err(ParqError::ValidationFailed(
-                "old/new 시작 LBA 중 정확히 하나에 대상 파티션이 있어야 합니다".into(),
+                "The target partition must be at exactly one of the old/new start LBAs".into(),
             )),
         }
     }
@@ -149,14 +149,14 @@ mod windows_main {
         let expected = expected_confirmation(request);
         if confirmation != expected {
             return Err(ParqError::ValidationFailed(format!(
-                "강한 확인 문구가 일치하지 않습니다. 필요한 값: {expected}"
+                "The strong confirmation phrase does not match. Required value: {expected}"
             )));
         }
 
         let geometry = raw_io::open_physical_drive_readonly(request.disk_number)?.geometry();
         if geometry.total_bytes != request.expected_disk_size {
             return Err(ParqError::ValidationFailed(format!(
-                "디스크 크기가 request와 다릅니다: actual={}, expected={}",
+                "Disk size differs from the request: actual={}, expected={}",
                 geometry.total_bytes, request.expected_disk_size
             )));
         }
@@ -171,7 +171,7 @@ mod windows_main {
             || target.serial != request.expected_serial
         {
             return Err(ParqError::ValidationFailed(
-                "디스크 GPT/model/serial fingerprint가 request와 다릅니다".into(),
+                "Disk GPT/model/serial fingerprint differs from the request".into(),
             ));
         }
         Ok((sector, target))
@@ -220,7 +220,7 @@ mod windows_main {
                 partition.offset_bytes / checkpoint_sector == request.checkpoint_partition_start_lba
             })
             .ok_or_else(|| {
-                ParqError::ValidationFailed("checkpoint 파티션을 찾을 수 없습니다".into())
+                ParqError::ValidationFailed("Checkpoint partition not found".into())
             })?;
         if checkpoint_partition.size_bytes != request.expected_checkpoint_partition_size
             || checkpoint_partition.is_boot
@@ -266,7 +266,7 @@ mod windows_main {
             .iter()
             .find(|partition| partition.offset_bytes / sector == request.src_start_lba)
             .ok_or_else(|| {
-                ParqError::ValidationFailed("preflight 원본 파티션을 찾을 수 없습니다".into())
+                ParqError::ValidationFailed("Preflight source partition not found".into())
             })?;
         let size_state = preflight_size_state(
             source.size_bytes,
@@ -278,7 +278,7 @@ mod windows_main {
             || source.is_system
         {
             return Err(ParqError::ValidationFailed(format!(
-                "preflight 원본 파티션 fingerprint 불일치: size={}, fs={:?}, bitlocker={:?}, system={}",
+                "Preflight source partition fingerprint mismatch: size={}, fs={:?}, bitlocker={:?}, system={}",
                 source.size_bytes,
                 source.file_system,
                 source.bitlocker_status,
@@ -301,11 +301,11 @@ mod windows_main {
             start_lba == request.src_start_lba || start_lba == request.new_start_lba
         });
         let source = matching_sources.next().ok_or_else(|| {
-            ParqError::ValidationFailed("old/new 시작 LBA에서 대상 파티션을 찾지 못했습니다".into())
+            ParqError::ValidationFailed("Target partition not found at the old/new start LBA".into())
         })?;
         if matching_sources.next().is_some() {
             return Err(ParqError::ValidationFailed(
-                "old/new 시작 LBA에 둘 이상의 파티션이 있습니다".into(),
+                "More than one partition at the old/new start LBAs".into(),
             ));
         }
         let current_start_lba = source.offset_bytes / sector;
@@ -326,14 +326,14 @@ mod windows_main {
             let state: State = read_json(&request.state_path)?;
             if state.version != 2 || state.request != request {
                 return Err(ParqError::ValidationFailed(
-                    "기존 offline state가 현재 request와 일치하지 않습니다".into(),
+                    "Existing offline state does not match the current request".into(),
                 ));
             }
             state
         } else {
             if resume_action != ResumeAction::Move {
                 return Err(ParqError::ValidationFailed(
-                    "새 시작 LBA에 파티션이 있지만 offline state가 없습니다".into(),
+                    "There is a partition at the new start LBA but no offline state".into(),
                 ));
             }
             safety::check_partition_offline_system_move_lockable(&target, source)?;
@@ -342,12 +342,12 @@ mod windows_main {
                 FileSystemKind::Ntfs | FileSystemKind::Unknown
             ) {
                 return Err(ParqError::ValidationFailed(
-                    "원본 파티션이 NTFS가 아닙니다".into(),
+                    "The source partition is not NTFS".into(),
                 ));
             }
             if source.size_bytes != request.expected_source_size_after {
                 return Err(ParqError::ValidationFailed(format!(
-                    "shrink 후 원본 크기가 request와 다릅니다: actual={}, expected={}",
+                    "Source size after shrink differs from the request: actual={}, expected={}",
                     source.size_bytes, request.expected_source_size_after
                 )));
             }
@@ -364,12 +364,12 @@ mod windows_main {
         let state_length_bytes = state
             .length_sectors
             .checked_mul(sector)
-            .ok_or_else(|| ParqError::ValidationFailed("offline state 길이 overflow".into()))?;
+            .ok_or_else(|| ParqError::ValidationFailed("Offline state length overflow".into()))?;
         if source.size_bytes != state_length_bytes
             || source.size_bytes != request.expected_source_size_after
         {
             return Err(ParqError::ValidationFailed(format!(
-                "현재 파티션 길이가 offline state/request와 다릅니다: actual={}, state={}, request={}",
+                "Current partition length differs from the offline state/request: actual={}, state={}, request={}",
                 source.size_bytes, state_length_bytes, request.expected_source_size_after
             )));
         }
@@ -378,7 +378,7 @@ mod windows_main {
             Phase::Moving => {
                 if resume_action == ResumeAction::PatchNtfsBoot {
                     let message =
-                        "[RECOVER] GPT는 새 시작 LBA에 있습니다. 완료 checkpoint를 검증하고 데이터 복사 없이 NTFS 부트 메타데이터 복구를 준비합니다.";
+                        "[RECOVER] GPT is at the new start LBA. Verifying the completed checkpoint and preparing the NTFS boot metadata repair without copying data.";
                     println!("{message}");
                     append_run_log(&request.state_path, message);
                 }
@@ -404,7 +404,7 @@ mod windows_main {
                 )?;
                 if outcome.length_sectors != state.length_sectors {
                     return Err(ParqError::ValidationFailed(
-                        "이동 결과 길이가 offline state와 다릅니다".into(),
+                        "Move result length differs from the offline state".into(),
                     ));
                 }
                 state.phase = Phase::PatchingNtfsBoot;
@@ -423,7 +423,7 @@ mod windows_main {
             Phase::PatchingNtfsBoot => {
                 if resume_action != ResumeAction::PatchNtfsBoot {
                     return Err(ParqError::ValidationFailed(
-                        "NTFS 복구 단계인데 파티션이 아직 이전 시작 LBA에 있습니다".into(),
+                        "In the NTFS repair stage but the partition is still at the old start LBA".into(),
                     ));
                 }
                 move_engine::patch_ntfs_boot_metadata_offline(
@@ -440,7 +440,7 @@ mod windows_main {
             Phase::Done => {
                 if resume_action != ResumeAction::PatchNtfsBoot {
                     return Err(ParqError::ValidationFailed(
-                        "완료 state인데 파티션이 새 시작 LBA에 없습니다".into(),
+                        "State is complete but the partition is not at the new start LBA".into(),
                     ));
                 }
             }
@@ -456,12 +456,12 @@ mod windows_main {
         let mut args = std::env::args_os();
         let _program = args.next();
         let Some(first) = args.next() else {
-            eprintln!("사용법: offline_system_move [--preflight] <request.json>");
+            eprintln!("Usage: offline_system_move [--preflight] <request.json>");
             std::process::exit(2);
         };
         let (preflight_only, request_path) = if first == "--preflight" {
             let Some(path) = args.next() else {
-                eprintln!("사용법: offline_system_move [--preflight] <request.json>");
+                eprintln!("Usage: offline_system_move [--preflight] <request.json>");
                 std::process::exit(2);
             };
             (true, path)
@@ -469,7 +469,7 @@ mod windows_main {
             (false, first)
         };
         if args.next().is_some() {
-            eprintln!("사용법: offline_system_move [--preflight] <request.json>");
+            eprintln!("Usage: offline_system_move [--preflight] <request.json>");
             std::process::exit(2);
         }
         let result = if preflight_only {
@@ -485,7 +485,7 @@ mod windows_main {
             result
         };
         if let Err(error) = result {
-            eprintln!("offline system move 실패: {error}");
+            eprintln!("offline system move failed: {error}");
             std::process::exit(1);
         }
     }
@@ -522,6 +522,6 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("offline_system_move는 Windows 전용입니다");
+    eprintln!("offline_system_move is Windows only");
     std::process::exit(1);
 }

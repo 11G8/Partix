@@ -1,13 +1,13 @@
-// 파괴적 (write) Tauri commands.
+// Destructive (write) Tauri commands.
 //
-// 컨벤션:
-// - 함수명에 `_dangerous` 접미사
-// - 모든 command 는 입력 검증 → safety guard → transaction 흐름
-// - frontend 에 보내는 에러는 사람이 읽을 수 있는 한국어 문자열
+// Conventions:
+// - `_dangerous` suffix in the function name
+// - Every command follows input validation → safety guard → transaction
+// - Errors sent to the frontend are human-readable strings
 //
-// Plan / Execute 분리:
-// - `plan_*` : read-only. plan 객체를 frontend 로 반환해 미리보기
-// - `execute_*_dangerous` : plan 을 받아 transaction 안에서 실행
+// Plan / Execute split:
+// - `plan_*` : read-only. Returns a plan object to the frontend for preview
+// - `execute_*_dangerous` : takes the plan and runs it inside a transaction
 
 use tracing::{error, instrument};
 
@@ -26,7 +26,7 @@ fn fetch_disk(disk_id: &str) -> Result<Disk, ParqError> {
         .ok_or_else(|| ParqError::DiskNotFound(disk_id.to_string()))
 }
 
-/// 파티션 생성 plan 을 계산해 frontend 로 반환한다. **read-only**.
+/// Computes a create-partition plan and returns it to the frontend. **read-only**.
 #[tauri::command]
 #[instrument(skip(label))]
 pub async fn plan_create_partition(
@@ -50,10 +50,10 @@ pub async fn plan_create_partition(
     })
 }
 
-/// `plan_create_partition` 으로 받은 plan 을 그대로 받아 실행한다.
+/// Takes the plan returned by `plan_create_partition` as-is and executes it.
 ///
-/// frontend 가 plan 을 변형해서 보낼 가능성을 차단하려면 plan 객체에 서명/HMAC 을 붙이는
-/// 방식이 이상적이지만 V1 은 frontend 도 같은 프로세스 내라 신뢰. V2 에서 필요 시 강화.
+/// Ideally the plan object would carry a signature/HMAC so the frontend can't tamper with it,
+/// but in V1 the frontend runs in the same process, so it is trusted. Can be hardened in V2 if needed.
 #[tauri::command]
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id))]
 pub async fn execute_create_partition_dangerous(
@@ -71,7 +71,7 @@ pub async fn execute_create_partition_dangerous(
         })
 }
 
-/// 마운트된 파티션의 라벨 변경 plan 을 계산. **read-only**.
+/// Computes a label-change plan for a mounted partition. **read-only**.
 #[tauri::command]
 #[instrument(skip(new_label))]
 pub async fn plan_set_label(
@@ -109,7 +109,7 @@ pub async fn execute_set_label_dangerous(plan: SetLabelPlan) -> Result<(), Strin
         })
 }
 
-/// 파티션 삭제 plan. **read-only**. 마운트된 파티션은 거부.
+/// Delete-partition plan. **read-only**. Mounted partitions are refused.
 #[tauri::command]
 #[instrument]
 pub async fn plan_delete_partition(
@@ -146,7 +146,7 @@ pub async fn execute_delete_partition_dangerous(plan: DeletePartitionPlan) -> Re
         })
 }
 
-/// 드라이브 문자 제거 plan. **read-only**. 데이터는 유지됨.
+/// Remove-drive-letter plan. **read-only**. Data is kept.
 #[tauri::command]
 #[instrument]
 pub async fn plan_dismount(
@@ -168,8 +168,8 @@ pub async fn plan_dismount(
     })
 }
 
-/// 드라이브 문자 제거는 데이터 유지 메타 작업이지만 일관성을 위해 _dangerous 접미사 유지
-/// (모든 write 커맨드는 dangerous 라는 컨벤션을 깨지 않는다).
+/// Removing a drive letter is a metadata-only operation that keeps the data, but it keeps the
+/// _dangerous suffix for consistency (all write commands follow the "dangerous" convention).
 #[tauri::command]
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id, partition_id = %plan.partition.id))]
 pub async fn execute_dismount_dangerous(plan: DismountPlan) -> Result<(), String> {
@@ -185,8 +185,8 @@ pub async fn execute_dismount_dangerous(plan: DismountPlan) -> Result<(), String
         })
 }
 
-/// 파티션 리사이즈 가능 범위 조회. **read-only**.
-/// 프론트엔드 form 에서 슬라이더 한계 표시용.
+/// Queries the allowed resize range for a partition. **read-only**.
+/// Used to show the slider limits in the frontend form.
 #[tauri::command]
 #[instrument]
 pub async fn get_resize_limits(
@@ -208,7 +208,7 @@ pub async fn get_resize_limits(
     })
 }
 
-/// 파티션 리사이즈 plan. **read-only**.
+/// Resize-partition plan. **read-only**.
 #[tauri::command]
 #[instrument]
 pub async fn plan_resize_partition(

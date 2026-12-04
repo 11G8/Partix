@@ -1,12 +1,12 @@
-//! 볼륨 lock / dismount 래퍼 (RAII). `docs/v2-raw-io.md §4`.
+//! Volume lock / dismount wrapper (RAII). `docs/v2-raw-io.md §4`.
 //!
-//! raw write 전에 대상 볼륨을 **독점(lock)** 하고 파일시스템 드라이버를 **분리(dismount)** 한다.
-//! 그래야 우리가 `\\.\PhysicalDriveN` 에 섹터를 쓰는 동안 FS 드라이버가 같은 섹터를 건드려
-//! 손상시키는 일을 막는다.
+//! Before a raw write, the target volume is **locked** (exclusive) and the file system driver is **detached (dismount)**.
+//! That way the FS driver can't touch and corrupt the same sectors while we write sectors to
+//! `\\.\PhysicalDriveN`.
 //!
-//! 일반 경로는 `FSCTL_LOCK_VOLUME` / `FSCTL_DISMOUNT_VOLUME` / `FSCTL_UNLOCK_VOLUME`만
-//! 사용한다. 잠긴 볼륨의 NTFS 부트 메타데이터 복구를 위해서만 crate 내부에 제한된 상대 오프셋
-//! read/write를 제공한다. lock/dismount와 write 모두 알파 게이트 뒤에서만 접근한다.
+//! The normal path only uses `FSCTL_LOCK_VOLUME` / `FSCTL_DISMOUNT_VOLUME` / `FSCTL_UNLOCK_VOLUME`.
+//! A limited relative-offset read/write is provided inside the crate only to repair NTFS boot metadata
+//! of a locked volume. Both lock/dismount and write are only reachable behind the alpha gate.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::c_void;
@@ -27,9 +27,9 @@ use windows::Win32::System::IO::DeviceIoControl;
 use super::map_win_err;
 use crate::{safety, ParqError, Result};
 
-/// lock + dismount 된 볼륨 핸들. `Drop` 이 unlock + `CloseHandle` 을 보장한다(RAII).
+/// A locked + dismounted volume handle. `Drop` guarantees unlock + `CloseHandle` (RAII).
 ///
-/// crate 외부에는 write 기능을 노출하지 않는다. 내부 write는 lock+dismount 성공 후에만 가능하다.
+/// No write capability is exposed outside the crate. Internal writes are only possible after lock+dismount succeeds.
 pub struct VolumeLock {
     handle: HANDLE,
     letter: String,
@@ -111,10 +111,10 @@ pub fn query_volume_extent(drive_letter: &str) -> Result<VolumeExtent> {
 }
 
 impl VolumeLock {
-    /// 드라이브 문자(`"E"` 또는 `"E:"`)의 볼륨을 열어 lock + dismount 한다.
+    /// Opens the volume for a drive letter (`"E"` or `"E:"`) and locks + dismounts it.
     ///
-    /// - 알파 게이트(`PARQ_ENABLE_V2_DESTRUCTIVE`) 통과 필수.
-    /// - lock 실패(다른 열린 핸들 존재 = 볼륨 사용 중) 시 강제하지 않고 에러 반환(charter §2).
+    /// - Requires the alpha gate (`PARQ_ENABLE_V2_DESTRUCTIVE`).
+    /// - If locking fails (other open handles = volume in use), returns an error instead of forcing it (charter §2).
     #[instrument]
     pub fn lock_and_dismount(drive_letter: &str) -> Result<VolumeLock> {
         safety::require_v2_destructive()?;
@@ -134,8 +134,8 @@ impl VolumeLock {
         let path = format!(r"\\.\{letter}:");
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
 
-        // SAFETY: wide 는 NUL 종단 UTF-16. 반환 핸들은 즉시 VolumeLock(RAII)로 감싼다.
-        //         crate 내부 write는 아래 lock+dismount 성공 뒤에만 허용한다.
+        // SAFETY: wide is NUL-terminated UTF-16. The returned handle is immediately wrapped in VolumeLock (RAII).
+        //         Internal writes are only allowed after the lock+dismount below succeeds.
         let handle = unsafe {
             CreateFileW(
                 PCWSTR(wide.as_ptr()),
@@ -149,7 +149,7 @@ impl VolumeLock {
         }
         .map_err(|e| map_win_err(&format!("volume {letter}: open"), &e))?;
 
-        // locked=false 로 시작 → lock 성공 전에 에러가 나면 Drop 이 핸들만 close(unlock 안 함).
+        // Starts with locked=false → if an error happens before the lock succeeds, Drop only closes the handle (no unlock).
         let mut lock = VolumeLock {
             handle,
             letter: letter.clone(),
@@ -165,7 +165,7 @@ impl VolumeLock {
         Ok(lock)
     }
 
-    /// 락된 드라이브 문자(대문자, `:` 없음).
+    /// The locked drive letter (uppercase, no `:`).
     #[must_use]
     pub fn letter(&self) -> &str {
         &self.letter
@@ -246,18 +246,18 @@ impl VolumeLock {
 impl Drop for VolumeLock {
     fn drop(&mut self) {
         if self.locked {
-            // SAFETY: 유효 핸들. unlock 은 lock 의 역연산. Drop 경로라 에러는 무시.
+            // SAFETY: valid handle. unlock is the inverse of lock. Drop path, so errors are ignored.
             let _ = fsctl(self.handle, FSCTL_UNLOCK_VOLUME, "FSCTL_UNLOCK_VOLUME");
         }
-        // SAFETY: CreateFileW 성공으로 얻은 유효 핸들. Drop 은 1회 → 한 번만 close.
+        // SAFETY: valid handle from a successful CreateFileW. Drop runs once → closed only once.
         let _ = unsafe { CloseHandle(self.handle) };
     }
 }
 
-/// 입력/출력 버퍼 없는 FSCTL 제어 호출. 데이터 write 아님.
+/// FSCTL control call with no input/output buffer. Not a data write.
 fn fsctl(handle: HANDLE, code: u32, name: &str) -> Result<()> {
     let mut returned: u32 = 0;
-    // SAFETY: in/out 버퍼 없음(None, 0). 유효 핸들. 제어 코드만 전달.
+    // SAFETY: no in/out buffers (None, 0). Valid handle. Only the control code is passed.
     unsafe { DeviceIoControl(handle, code, None, 0, None, 0, Some(&mut returned), None) }
         .map_err(|e| map_win_err(name, &e))
 }

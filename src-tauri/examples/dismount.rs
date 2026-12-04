@@ -1,10 +1,10 @@
-// 드라이브 문자 제거 (dismount) 4단계의 CLI 테스트 하네스.
+// CLI test harness for the 4 stages of drive letter removal (dismount).
 //
 //   PARQ_DEV_ALLOW_INTERNAL_DISKS=1 \
 //     cargo run --example dismount -- <DiskNumber> <PartitionIndex>
 //
-// 데이터를 파괴하지 않는 메타 작업이지만, 마운트 해제로 인해 사용 중인 핸들이 깨질 수 있으니
-// 동일하게 모델명 확인 게이트를 둔다 (실수로 시스템 디스크 인접 파티션을 건드리지 않도록).
+// It is a metadata operation that doesn't destroy data, but dismounting can break handles in use,
+// so it has the same model-name confirmation gate (to avoid touching a partition next to the system disk by mistake).
 
 use std::io::{self, BufRead, Write};
 
@@ -15,27 +15,27 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 3 {
         eprintln!(
-            "사용법: {} <DiskNumber> <PartitionIndex>",
+            "Usage: {} <DiskNumber> <PartitionIndex>",
             args.first().map(String::as_str).unwrap_or("dismount")
         );
         std::process::exit(2);
     }
 
     let disk_number: u32 = args[1].parse().unwrap_or_else(|e| {
-        eprintln!("DiskNumber 파싱 실패: {e}");
+        eprintln!("Failed to parse DiskNumber: {e}");
         std::process::exit(2);
     });
     let partition_index: u32 = args[2].parse().unwrap_or_else(|e| {
-        eprintln!("PartitionIndex 파싱 실패: {e}");
+        eprintln!("Failed to parse PartitionIndex: {e}");
         std::process::exit(2);
     });
 
     let disks = disk::enumerate().unwrap_or_else(|e| {
-        eprintln!("disk::enumerate 실패: {e}");
+        eprintln!("disk::enumerate failed: {e}");
         std::process::exit(1);
     });
     let Some(target_disk) = disks.into_iter().find(|d| d.number == disk_number) else {
-        eprintln!("디스크 번호 {disk_number} 을 찾을 수 없습니다");
+        eprintln!("Disk number {disk_number} not found");
         std::process::exit(1);
     };
     let Some(target_partition) = target_disk
@@ -44,7 +44,7 @@ fn main() {
         .find(|p| p.index == partition_index)
     else {
         eprintln!(
-            "디스크 #{} 에서 파티션 #{} 을 찾을 수 없습니다",
+            "Disk #{}: partition #{} not found",
             disk_number, partition_index
         );
         std::process::exit(1);
@@ -54,7 +54,7 @@ fn main() {
     let plan = match partition::plan_dismount(&target_disk, &partition_id) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("plan 거부됨: {e}");
+            eprintln!("Plan refused: {e}");
             std::process::exit(1);
         }
     };
@@ -78,32 +78,32 @@ fn main() {
     println!("============");
     println!();
     println!(
-        "ℹ 데이터는 유지되지만 \"{}:\" 드라이브가 사라집니다 — 사용 중인 프로그램/핸들이 있다면 깨질 수 있습니다.",
+        "ℹ The data is kept but drive \"{}:\" will disappear. Programs/handles using it may break.",
         plan.drive_letter
     );
     print!(
-        "확인하려면 디스크 모델명을 정확히 입력하세요\n(\"{}\"): ",
+        "To confirm, type the disk model exactly\n(\"{}\"): ",
         plan.disk.model
     );
     let _ = io::stdout().flush();
 
     let mut buf = String::new();
     if io::stdin().lock().read_line(&mut buf).is_err() {
-        eprintln!("입력을 읽지 못했습니다");
+        eprintln!("Could not read input");
         std::process::exit(1);
     }
     let typed = buf.trim();
     if typed != plan.disk.model {
-        eprintln!("모델명 불일치 — 취소합니다 (입력: {typed:?})");
+        eprintln!("Model mismatch, cancelling (input: {typed:?})");
         std::process::exit(1);
     }
 
-    println!("실행 중...");
+    println!("Running...");
     if let Err(e) = partition::execute_dismount(plan) {
-        eprintln!("실행 실패: {e}");
+        eprintln!("Execution failed: {e}");
         std::process::exit(1);
     }
-    println!("완료. 트랜잭션 로그: %LOCALAPPDATA%\\Parq\\transactions\\");
+    println!("Done. Transaction log: %LOCALAPPDATA%\\Parq\\transactions\\");
 }
 
 fn format_bytes(b: u64) -> String {

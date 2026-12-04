@@ -5,12 +5,12 @@ pub mod commands;
 pub mod disk;
 pub mod error;
 pub mod fs;
-// V2 파티션 이동 엔진(Phase 3). raw_io write 위에 checkpoint/방향/라운드트립. Windows 전용.
+// V2 partition move engine (Phase 3). Checkpoint/direction/round-trip on top of raw_io write. Windows only.
 #[cfg(windows)]
 pub mod move_engine;
 pub mod partition;
 pub mod platform;
-// V2 raw 디스크 I/O — read-only 파운데이션(Phase 2). Windows 전용. docs/v2-raw-io.md.
+// V2 raw disk I/O: read-only foundation (Phase 2). Windows only. docs/v2-raw-io.md.
 #[cfg(windows)]
 pub mod raw_io;
 pub mod safety;
@@ -58,8 +58,8 @@ fn init_tracing() {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    //! 테스트 간 환경변수 / 글로벌 상태 접근을 직렬화하기 위한 공유 락.
-    //! 같은 env 변수를 만지는 테스트가 여러 모듈에 분산되어 있으므로 crate 단위에서 관리한다.
+    //! Shared lock to serialize access to environment variables / global state across tests.
+    //! Tests touching the same env vars are spread across modules, so it is managed at the crate level.
     use std::sync::Mutex;
     pub static ENV_LOCK: Mutex<()> = Mutex::new(());
 }

@@ -1,15 +1,15 @@
-// PowerShell 명령 실행 래퍼.
+// Wrapper for running PowerShell commands.
 //
-// V1 의 모든 destructive 작업은 IOCTL 직접 호출 대신 PowerShell Storage 모듈 cmdlet
-// (Initialize-Disk / New-Partition / Format-Volume / Set-Volume / Remove-Partition 등) 을
-// 통해 수행된다. 이 모듈은 그 cmdlet 들을 안전하게 spawn 하고 stdout/stderr 를 캡처해
-// `ParqError::Platform` 으로 변환한다.
+// All V1 destructive operations go through PowerShell Storage module cmdlets
+// (Initialize-Disk / New-Partition / Format-Volume / Set-Volume / Remove-Partition, etc.) instead of
+// calling IOCTLs directly. This module spawns those cmdlets safely, captures stdout/stderr and
+// converts failures into `ParqError::Platform`.
 //
-// 보안 / 안전:
-// - `-NoProfile -NonInteractive` 로 사용자 프로파일 영향 차단
-// - `-ExecutionPolicy Bypass` 는 외부 .ps1 을 실행하지 않으므로 안전 (인라인 스크립트만)
-// - shell metacharacters 가 포함될 수 있는 사용자 입력은 호출자가 ' ' 로 quote, ' 는 ''
-//   (PowerShell single-quote 이스케이프) 으로 처리해야 한다 — `quote_single` 헬퍼 제공.
+// Security / safety:
+// - `-NoProfile -NonInteractive` keeps the user profile from affecting anything
+// - `-ExecutionPolicy Bypass` is safe because no external .ps1 is run (inline scripts only)
+// - User input that may contain shell metacharacters must be quoted by the caller with ' ', and ' escaped
+//   as '' (PowerShell single-quote escaping). The `quote_single` helper does this.
 
 use std::process::Command;
 
@@ -18,18 +18,18 @@ use tracing::{debug, instrument, warn};
 
 use crate::{ParqError, Result};
 
-/// PowerShell 실행 결과의 stdout / stderr.
+/// stdout / stderr of a PowerShell run.
 #[derive(Debug)]
 pub struct PsOutput {
     pub stdout: String,
     pub stderr: String,
 }
 
-/// 인라인 PowerShell 스크립트를 실행하고 stdout/stderr 를 반환한다.
+/// Runs an inline PowerShell script and returns stdout/stderr.
 ///
-/// 비-zero 종료 코드는 `ParqError::Platform` 으로 변환되며 stderr 가 메시지에 포함된다.
-/// 호출자가 입력을 quote 할 책임이 있다 — 사용자 입력을 직접 끼워 넣을 때는 `quote_single`
-/// 사용 권장.
+/// A non-zero exit code is converted into `ParqError::Platform`, with stderr included in the message.
+/// The caller is responsible for quoting input. When splicing in user input, using `quote_single`
+/// is recommended.
 #[instrument(skip(script), fields(script_len = script.len()))]
 pub fn run_command(script: &str) -> Result<PsOutput> {
     debug!(target: "parq::powershell", script = %script, "Running PowerShell");
@@ -64,10 +64,10 @@ pub fn run_command(script: &str) -> Result<PsOutput> {
     Ok(PsOutput { stdout, stderr })
 }
 
-/// 스크립트가 `ConvertTo-Json` 으로 출력한 JSON 을 역직렬화해서 반환한다.
+/// Deserializes and returns the JSON the script printed with `ConvertTo-Json`.
 ///
-/// 단일 객체와 단일-요소 배열의 비대칭을 흡수하기 위해 `-Depth 5` 와 함께 호출자가
-/// `@(...)` 로 명시적 배열 wrapping 을 하길 권장.
+/// To absorb the asymmetry between a single object and a single-element array, callers are
+/// encouraged to use `-Depth 5` and wrap explicitly in an array with `@(...)`.
 #[instrument(skip(script), fields(script_len = script.len()))]
 pub fn run_json<T: DeserializeOwned>(script: &str) -> Result<T> {
     let out = run_command(script)?;
@@ -84,8 +84,8 @@ pub fn run_json<T: DeserializeOwned>(script: &str) -> Result<T> {
     })
 }
 
-/// PowerShell single-quoted 문자열로 안전하게 quote 한다.
-/// PowerShell 에서 single-quoted string 안의 ' 는 '' 로 이스케이프한다.
+/// Safely quotes a value as a PowerShell single-quoted string.
+/// Inside a single-quoted PowerShell string, ' is escaped as ''.
 #[must_use]
 pub fn quote_single(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn quote_single_preserves_metacharacters() {
-        // single-quoted 안에서는 $ ` 등이 literal 로 처리됨.
+        // Inside single quotes, $ ` etc. are treated literally.
         assert_eq!(quote_single("$var; rm -rf /"), "'$var; rm -rf /'");
     }
 }

@@ -22,7 +22,7 @@ tauri = { version = "2.10.3", features = [] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
-# Hashing — V2 move 엔진의 체크섬 라운드트립(charter §3-7) 무결성 검증 + raw_io 검증. charter §6 승인.
+# Hashing: checksum round-trip integrity check for the V2 move engine (charter §3-7) + raw_io verification. Approved in charter §6.
 sha2 = "0.10"
 
 # Async runtime
@@ -40,7 +40,7 @@ anyhow = "1.0"
 # Windows API bindings — feature flags added per-module as needed.
 windows = { version = "0.58", features = [
     "Win32_Foundation",
-    "Win32_Security",           # CreateFileW 의 SECURITY_ATTRIBUTES 파라미터 타입 (raw_io, read-only open)
+    "Win32_Security",           # SECURITY_ATTRIBUTES parameter type for CreateFileW (raw_io, read-only open)
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Ioctl",
