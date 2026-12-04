@@ -55,11 +55,11 @@ pub async fn plan_move_partition(
     tauri::async_runtime::spawn_blocking(move || run_plan(&disk_id, &partition_id, new_start_bytes))
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "plan_move_partition 워커 패닉");
-            format!("plan_move_partition 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "plan_move_partition worker panicked");
+            format!("plan_move_partition terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "plan_move_partition 실패");
+            error!(target: "parq::commands", error = %e, "plan_move_partition failed");
             e.to_string()
         })
 }
@@ -78,11 +78,11 @@ pub async fn execute_move_partition_dangerous(
     })
     .await
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "execute_move_partition 워커 패닉");
-        format!("execute_move_partition 작업이 비정상 종료되었습니다: {e}")
+        error!(target: "parq::commands", error = %e, "execute_move_partition worker panicked");
+        format!("execute_move_partition terminated abnormally: {e}")
     })?
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "execute_move_partition 실패");
+        error!(target: "parq::commands", error = %e, "execute_move_partition failed");
         e.to_string()
     })
 }
@@ -102,22 +102,22 @@ fn resolve(
         .partitions
         .iter()
         .find(|p| p.id == partition_id)
-        .ok_or_else(|| ParqError::ValidationFailed(format!("파티션 {partition_id} 없음")))?;
+        .ok_or_else(|| ParqError::ValidationFailed(format!("Partition {partition_id} not found")))?;
 
     // 섹터 크기: raw geometry 로 조회(관리자 권한 필요 — 이동엔 어차피 필요).
     let rd = crate::raw_io::open_physical_drive_readonly(d.number)?;
     let sector = rd.geometry().logical_sector_bytes as u64;
     if sector == 0 {
-        return Err(ParqError::Platform("논리 섹터 크기 0".into()));
+        return Err(ParqError::Platform("Logical sector size is 0".into()));
     }
     if new_start_bytes % sector != 0 {
         return Err(ParqError::ValidationFailed(format!(
-            "새 시작 오프셋({new_start_bytes})이 섹터({sector}) 정렬이 아닙니다"
+            "New start offset ({new_start_bytes}) is not aligned to the sector size ({sector})"
         )));
     }
     if new_start_bytes < 1024 * 1024 {
         return Err(ParqError::ValidationFailed(
-            "새 시작 오프셋은 MBR/부트 예약 영역 보호를 위해 최소 1 MiB 이상이어야 합니다".into(),
+            "The new start offset must be at least 1 MiB to protect the MBR/boot reserved area".into(),
         ));
     }
     let src_lba = p.offset_bytes / sector;
@@ -142,7 +142,7 @@ fn run_plan(
         new_start_lba: dst_lba,
         length_sectors: len,
         summary: format!(
-            "디스크 {number} 파티션을 LBA {src_lba} → {dst_lba} 로 이동 ({len} sectors, {direction})",
+            "Move disk {number} partition from LBA {src_lba} → {dst_lba} ({len} sectors, {direction})",
         ),
         direction,
     })
@@ -150,7 +150,7 @@ fn run_plan(
 
 #[cfg(not(windows))]
 fn run_plan(_: &str, _: &str, _: u64) -> Result<MovePlanDto, ParqError> {
-    Err(ParqError::NotImplemented("파티션 이동 (Windows 전용)"))
+    Err(ParqError::NotImplemented("Partition move (Windows only)"))
 }
 
 #[cfg(windows)]
@@ -175,7 +175,7 @@ fn run_execute(
 
 #[cfg(not(windows))]
 fn run_execute(_: &str, _: &str, _: u64) -> Result<MoveResultDto, ParqError> {
-    Err(ParqError::NotImplemented("파티션 이동 (Windows 전용)"))
+    Err(ParqError::NotImplemented("Partition move (Windows only)"))
 }
 
 /// checkpoint 파일 경로. 이동 대상과 **다른 디스크**여야 하므로 시스템 디스크의 LOCALAPPDATA 에.
@@ -183,13 +183,13 @@ fn run_execute(_: &str, _: &str, _: u64) -> Result<MoveResultDto, ParqError> {
 #[cfg(windows)]
 fn checkpoint_path(partition_id: &str) -> Result<std::path::PathBuf, ParqError> {
     let local = std::env::var("LOCALAPPDATA").map_err(|_| {
-        ParqError::Platform("LOCALAPPDATA 환경변수가 설정되어 있지 않습니다".into())
+        ParqError::Platform("The LOCALAPPDATA environment variable is not set".into())
     })?;
     let dir = std::path::PathBuf::from(local)
         .join("Parq")
         .join("checkpoints");
     std::fs::create_dir_all(&dir)
-        .map_err(|e| ParqError::Platform(format!("checkpoint 디렉토리 생성 실패: {e}")))?;
+        .map_err(|e| ParqError::Platform(format!("Failed to create checkpoint directory: {e}")))?;
     let safe: String = partition_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })

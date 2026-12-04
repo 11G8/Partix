@@ -1,7 +1,7 @@
 #[cfg(windows)]
 fn main() {
     let drive_letter = std::env::args().nth(1).unwrap_or_else(|| "C".to_string());
-    match parq_lib::raw_io::volume::query_volume_extent(&drive_letter) {
+    match partix_lib::raw_io::volume::query_volume_extent(&drive_letter) {
         Ok(extent) => println!(
             "disk={} offset={} length={}",
             extent.disk_number, extent.starting_offset_bytes, extent.extent_length_bytes

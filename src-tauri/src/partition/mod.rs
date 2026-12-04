@@ -46,7 +46,7 @@ fn reload_disk(expected: &Disk) -> Result<Disk> {
         .find(|disk| disk.id == expected.id)
         .ok_or_else(|| {
             ParqError::ValidationFailed(format!(
-                "계획 대상 디스크 {} 이 현재 연결된 디스크 목록에 없습니다 — 다시 새로고침하세요",
+                "Planned disk {} is not in the list of connected disks. Please refresh",
                 expected.id
             ))
         })?;
@@ -56,7 +56,7 @@ fn reload_disk(expected: &Disk) -> Result<Disk> {
         || current.model != expected.model
     {
         return Err(ParqError::ValidationFailed(
-            "계획 이후 디스크 식별 정보가 변경되었습니다 — 작업을 중단하고 다시 미리보기하세요"
+            "Disk identity changed after planning. Operation aborted, please preview again"
                 .into(),
         ));
     }
@@ -66,7 +66,7 @@ fn reload_disk(expected: &Disk) -> Result<Disk> {
 fn require_fresh_plan<T: PartialEq>(submitted: &T, current: &T) -> Result<()> {
     if submitted != current {
         return Err(ParqError::ValidationFailed(
-            "미리보기 이후 디스크 또는 파티션 상태가 변경되었습니다 — 새로고침 후 다시 미리보기하세요"
+            "Disk or partition state changed after preview. Refresh and preview again"
                 .into(),
         ));
     }
@@ -90,7 +90,7 @@ pub fn plan_create_partition(
         FileSystemKind::Fat32 | FileSystemKind::ExFat | FileSystemKind::Ntfs => {}
         other => {
             return Err(ParqError::ValidationFailed(format!(
-                "V1 은 FAT32 / exFAT / NTFS 만 지원합니다 — 요청: {other:?}"
+                "V1 only supports FAT32 / exFAT / NTFS (requested: {other:?})"
             )))
         }
     }
@@ -104,18 +104,18 @@ pub fn plan_create_partition(
     if matches!(disk.partition_style, PartitionStyle::Raw) && !disk.partitions.is_empty() {
         // Raw 인데 partitions 가 있으면 일관성 깨진 상태. 거부.
         return Err(ParqError::ValidationFailed(
-            "디스크가 Raw 인데 파티션이 보고되어 일관성이 깨졌습니다 — 다시 enumerate 후 시도하세요"
+            "Disk is Raw but partitions were reported (inconsistent state). Re-enumerate and try again"
                 .into(),
         ));
     }
 
     if let SizeRequest::Bytes(b) = size_request {
         if b == 0 {
-            return Err(ParqError::ValidationFailed("파티션 크기가 0 입니다".into()));
+            return Err(ParqError::ValidationFailed("Partition size is 0".into()));
         }
         if b > disk.size_bytes {
             return Err(ParqError::ValidationFailed(format!(
-                "요청 크기 ({b} B) 가 디스크 크기 ({} B) 를 초과합니다",
+                "Requested size ({b} B) exceeds the disk size ({} B)",
                 disk.size_bytes
             )));
         }
@@ -123,11 +123,11 @@ pub fn plan_create_partition(
 
     let size_human = match size_request {
         SizeRequest::Bytes(b) => format!("{b} B"),
-        SizeRequest::UseMaximum => "최대 가용".into(),
+        SizeRequest::UseMaximum => "maximum available".into(),
     };
-    let label_human = label.clone().unwrap_or_else(|| "(라벨 없음)".into());
+    let label_human = label.clone().unwrap_or_else(|| "(no label)".into());
     let summary = format!(
-        "디스크 #{} ({}, {}): {} 새 파티션 + {:?} 포맷, 라벨={}{}",
+        "Disk #{} ({}, {}): new {} partition + {:?} format, label={}{}",
         disk.number,
         disk.model,
         format_bytes(disk.size_bytes),
@@ -135,7 +135,7 @@ pub fn plan_create_partition(
         file_system,
         label_human,
         if initialize_as_gpt {
-            " (디스크 GPT 초기화 포함)"
+            " (includes initializing the disk as GPT)"
         } else {
             ""
         }
@@ -176,7 +176,7 @@ pub fn execute_create_partition(plan: CreatePartitionPlan) -> Result<()> {
     safety::check_disk_writable(&plan.disk)?;
 
     let disk_summary = format!(
-        "디스크 #{} {} ({}, {:?})",
+        "Disk #{} {} ({}, {:?})",
         plan.disk.number,
         plan.disk.model,
         format_bytes(plan.disk.size_bytes),
@@ -199,7 +199,7 @@ pub fn execute_create_partition(plan: CreatePartitionPlan) -> Result<()> {
                 tracing::warn!(
                     target: "parq::partition",
                     finalize_error = %re,
-                    "실패 로그 마감 실패"
+                    "Failed to finalize the failure log"
                 );
             }
             Err(e)
@@ -237,7 +237,7 @@ fn run_create_partition(
             let letter = out.stdout.trim().to_string();
             if letter.len() != 1 || !letter.chars().next().unwrap().is_ascii_alphabetic() {
                 return Err(ParqError::Platform(format!(
-                    "New-Partition 이 유효한 드라이브 문자를 반환하지 않았습니다: {letter:?}"
+                    "New-Partition did not return a valid drive letter: {letter:?}"
                 )));
             }
             Ok(letter)
@@ -272,22 +272,22 @@ pub fn plan_set_label(disk: &Disk, partition_id: &str, new_label: String) -> Res
         .iter()
         .find(|p| p.id == partition_id)
         .ok_or_else(|| {
-            ParqError::ValidationFailed(format!("파티션 {partition_id} 을 찾을 수 없습니다"))
+            ParqError::ValidationFailed(format!("Partition {partition_id} not found"))
         })?;
 
     safety::check_partition_metadata_writable(disk, partition)?;
 
     if partition.drive_letter.is_none() {
         return Err(ParqError::ValidationFailed(format!(
-            "파티션 {partition_id} 에 드라이브 문자가 없습니다 — V1 라벨 변경은 마운트된 \
-             볼륨에만 가능합니다 (Set-Volume -DriveLetter)"
+            "Partition {partition_id} has no drive letter. In V1 the label can only be changed \
+             on mounted volumes (Set-Volume -DriveLetter)"
         )));
     }
 
     parq_fs::validate_label(&new_label, partition.file_system)?;
 
     let summary = format!(
-        "디스크 #{} ({}, {}): 파티션 #{} ({}:) 라벨 \"{}\" → \"{}\"",
+        "Disk #{} ({}, {}): partition #{} ({}:) label \"{}\" → \"{}\"",
         disk.number,
         disk.model,
         format_bytes(disk.size_bytes),
@@ -315,11 +315,11 @@ pub fn execute_set_label(plan: SetLabelPlan) -> Result<()> {
     safety::check_partition_metadata_writable(&plan.disk, &plan.partition)?;
     let drive_letter =
         plan.partition.drive_letter.clone().ok_or_else(|| {
-            ParqError::ValidationFailed("파티션에 드라이브 문자가 없습니다".into())
+            ParqError::ValidationFailed("Partition has no drive letter".into())
         })?;
 
     let disk_summary = format!(
-        "디스크 #{} {} ({}, {:?})",
+        "Disk #{} {} ({}, {:?})",
         plan.disk.number,
         plan.disk.model,
         format_bytes(plan.disk.size_bytes),
@@ -346,7 +346,7 @@ pub fn execute_set_label(plan: SetLabelPlan) -> Result<()> {
                 tracing::warn!(
                     target: "parq::partition",
                     finalize_error = %re,
-                    "실패 로그 마감 실패"
+                    "Failed to finalize the failure log"
                 );
             }
             Err(e)
@@ -374,7 +374,7 @@ pub fn query_resize_limits(disk: &Disk, partition_id: &str) -> Result<ResizeLimi
         .iter()
         .find(|p| p.id == partition_id)
         .ok_or_else(|| {
-            ParqError::ValidationFailed(format!("파티션 {partition_id} 을 찾을 수 없습니다"))
+            ParqError::ValidationFailed(format!("Partition {partition_id} not found"))
         })?;
 
     safety::check_partition_resize_writable(disk, partition)?;
@@ -413,7 +413,7 @@ pub fn plan_resize_partition(
         .iter()
         .find(|p| p.id == partition_id)
         .ok_or_else(|| {
-            ParqError::ValidationFailed(format!("파티션 {partition_id} 을 찾을 수 없습니다"))
+            ParqError::ValidationFailed(format!("Partition {partition_id} not found"))
         })?;
 
     safety::check_partition_resize_writable(disk, partition)?;
@@ -428,12 +428,12 @@ pub fn plan_resize_partition(
     validate_resize_size(new_size_bytes, &limits)?;
 
     let direction = if new_size_bytes > partition.size_bytes {
-        "확장"
+        "grow"
     } else {
-        "축소"
+        "shrink"
     };
     let summary = format!(
-        "디스크 #{} ({}, {}): 파티션 #{} ({}) 크기 {} → {} [{}] · 가능 범위 [{} ~ {}]",
+        "Disk #{} ({}, {}): partition #{} ({}) size {} → {} [{}] · allowed range [{} ~ {}]",
         disk.number,
         disk.model,
         format_bytes(disk.size_bytes),
@@ -442,7 +442,7 @@ pub fn plan_resize_partition(
             .drive_letter
             .as_deref()
             .map(|d| format!("{d}:"))
-            .unwrap_or_else(|| "마운트 없음".into()),
+            .unwrap_or_else(|| "not mounted".into()),
         format_bytes(partition.size_bytes),
         format_bytes(new_size_bytes),
         direction,
@@ -476,7 +476,7 @@ pub fn execute_resize_partition(plan: ResizePartitionPlan) -> Result<()> {
     require_resizable_fs(plan.partition.file_system)?;
 
     let disk_summary = format!(
-        "디스크 #{} {} ({}, {:?})",
+        "Disk #{} {} ({}, {:?})",
         plan.disk.number,
         plan.disk.model,
         format_bytes(plan.disk.size_bytes),
@@ -510,12 +510,12 @@ pub fn execute_resize_partition(plan: ResizePartitionPlan) -> Result<()> {
                 .find(|partition| partition.id == expected_partition_id)
                 .ok_or_else(|| {
                     ParqError::ValidationFailed(
-                        "리사이즈 후 대상 파티션을 다시 찾을 수 없습니다".into(),
+                        "Could not find the target partition again after resizing".into(),
                     )
                 })?;
             if current_partition.size_bytes != new_size {
                 return Err(ParqError::ValidationFailed(format!(
-                    "리사이즈 후 크기 검증 실패: actual={}, expected={new_size}",
+                    "Size verification failed after resize: actual={}, expected={new_size}",
                     current_partition.size_bytes
                 )));
             }
@@ -531,7 +531,7 @@ pub fn execute_resize_partition(plan: ResizePartitionPlan) -> Result<()> {
                 tracing::warn!(
                     target: "parq::partition",
                     finalize_error = %re,
-                    "실패 로그 마감 실패"
+                    "Failed to finalize the failure log"
                 );
             }
             Err(e)
@@ -543,8 +543,8 @@ fn require_resizable_fs(fs: FileSystemKind) -> Result<()> {
     match fs {
         FileSystemKind::Ntfs => Ok(()),
         other => Err(ParqError::ValidationFailed(format!(
-            "V1 은 NTFS 파티션만 리사이즈할 수 있습니다 — 현재 파일시스템: {other:?}. \
-             FAT32 / exFAT 는 Windows 가 리사이즈를 지원하지 않습니다."
+            "V1 can only resize NTFS partitions (current file system: {other:?}). \
+             Windows does not support resizing FAT32 / exFAT."
         ))),
     }
 }
@@ -552,20 +552,20 @@ fn require_resizable_fs(fs: FileSystemKind) -> Result<()> {
 fn validate_resize_size(new_size_bytes: u64, limits: &ResizeLimits) -> Result<()> {
     if new_size_bytes == limits.current_bytes {
         return Err(ParqError::ValidationFailed(
-            "변경 없음 — 새 크기가 현재 크기와 같습니다".into(),
+            "No change: the new size equals the current size".into(),
         ));
     }
     if new_size_bytes < limits.min_bytes {
         return Err(ParqError::ValidationFailed(format!(
-            "요청 크기 ({} B) 가 Windows 가 허용하는 최소 크기 ({} B) 보다 작습니다 — \
-             immovable 파일 (MFT / 페이지파일 / 하이버네이션 등) 위치 때문",
+            "Requested size ({} B) is below the minimum size Windows allows ({} B), \
+             because of where unmovable files are located (MFT / page file / hibernation, etc.)",
             new_size_bytes, limits.min_bytes
         )));
     }
     if new_size_bytes > limits.max_bytes {
         return Err(ParqError::ValidationFailed(format!(
-            "요청 크기 ({} B) 가 최대 가능 크기 ({} B) 를 초과합니다 — \
-             뒤쪽에 인접한 미할당 공간이 부족합니다",
+            "Requested size ({} B) exceeds the maximum possible size ({} B): \
+             not enough adjacent unallocated space after the partition",
             new_size_bytes, limits.max_bytes
         )));
     }
@@ -612,19 +612,19 @@ pub fn plan_dismount(disk: &Disk, partition_id: &str) -> Result<DismountPlan> {
         .iter()
         .find(|p| p.id == partition_id)
         .ok_or_else(|| {
-            ParqError::ValidationFailed(format!("파티션 {partition_id} 을 찾을 수 없습니다"))
+            ParqError::ValidationFailed(format!("Partition {partition_id} not found"))
         })?;
 
     safety::check_partition_metadata_writable(disk, partition)?;
 
     let drive_letter = partition.drive_letter.clone().ok_or_else(|| {
         ParqError::ValidationFailed(format!(
-            "파티션 {partition_id} 에 드라이브 문자가 없습니다 (이미 마운트 해제됨)"
+            "Partition {partition_id} has no drive letter (already dismounted)"
         ))
     })?;
 
     let summary = format!(
-        "디스크 #{} ({}, {}): 파티션 #{} 드라이브 문자 \"{}:\" 제거 — 데이터는 유지됨",
+        "Disk #{} ({}, {}): partition #{} remove drive letter \"{}:\" (data is kept)",
         disk.number,
         disk.model,
         format_bytes(disk.size_bytes),
@@ -650,7 +650,7 @@ pub fn execute_dismount(plan: DismountPlan) -> Result<()> {
     safety::check_partition_metadata_writable(&plan.disk, &plan.partition)?;
 
     let disk_summary = format!(
-        "디스크 #{} {} ({}, {:?})",
+        "Disk #{} {} ({}, {:?})",
         plan.disk.number,
         plan.disk.model,
         format_bytes(plan.disk.size_bytes),
@@ -684,7 +684,7 @@ pub fn execute_dismount(plan: DismountPlan) -> Result<()> {
                 tracing::warn!(
                     target: "parq::partition",
                     finalize_error = %re,
-                    "실패 로그 마감 실패"
+                    "Failed to finalize the failure log"
                 );
             }
             Err(e)
@@ -712,14 +712,14 @@ pub fn plan_delete_partition(disk: &Disk, partition_id: &str) -> Result<DeletePa
         .iter()
         .find(|p| p.id == partition_id)
         .ok_or_else(|| {
-            ParqError::ValidationFailed(format!("파티션 {partition_id} 을 찾을 수 없습니다"))
+            ParqError::ValidationFailed(format!("Partition {partition_id} not found"))
         })?;
 
     safety::check_partition_destructive(disk, partition)?;
 
     let summary = format!(
-        "디스크 #{} ({}, {}): 파티션 #{} 삭제 — 크기 {}, 라벨=\"{}\", FS={:?} \
-         · 이 파티션의 데이터는 영구히 사라집니다",
+        "Disk #{} ({}, {}): delete partition #{} (size {}, label=\"{}\", FS={:?}) \
+         · the data on this partition will be permanently erased",
         disk.number,
         disk.model,
         format_bytes(disk.size_bytes),
@@ -749,7 +749,7 @@ pub fn execute_delete_partition(plan: DeletePartitionPlan) -> Result<()> {
     safety::check_partition_destructive(&plan.disk, &plan.partition)?;
 
     let disk_summary = format!(
-        "디스크 #{} {} ({}, {:?})",
+        "Disk #{} {} ({}, {:?})",
         plan.disk.number,
         plan.disk.model,
         format_bytes(plan.disk.size_bytes),
@@ -780,7 +780,7 @@ pub fn execute_delete_partition(plan: DeletePartitionPlan) -> Result<()> {
                 tracing::warn!(
                     target: "parq::partition",
                     finalize_error = %re,
-                    "실패 로그 마감 실패"
+                    "Failed to finalize the failure log"
                 );
             }
             Err(e)
@@ -836,7 +836,7 @@ mod tests {
             Some("MYUSB".into()),
         )
         .expect("plan");
-        assert!(plan.initialize_as_gpt, "Raw 디스크는 GPT 초기화 포함");
+        assert!(plan.initialize_as_gpt, "a Raw disk includes GPT initialization");
         assert!(plan.summary.contains("Fat32") || plan.summary.contains("FAT32"));
         assert!(plan.summary.contains("MYUSB"));
     }
@@ -866,7 +866,7 @@ mod tests {
         let mut changed = plan.clone();
         changed.disk.size_bytes += 512;
         let err = require_fresh_plan(&plan, &changed).unwrap_err();
-        assert!(err.to_string().contains("상태가 변경"));
+        assert!(err.to_string().contains("state changed"));
     }
 
     #[test]
@@ -895,7 +895,7 @@ mod tests {
             None,
         )
         .unwrap_err();
-        assert!(err.to_string().contains("초과"));
+        assert!(err.to_string().contains("exceeds"));
     }
 
     #[test]
@@ -908,7 +908,7 @@ mod tests {
             Some("123456789012".into()), // 12 chars > FAT32 max 11
         )
         .unwrap_err();
-        assert!(err.to_string().contains("라벨"));
+        assert!(err.to_string().contains("Label"));
     }
 
     #[test]
@@ -921,7 +921,7 @@ mod tests {
         let err =
             plan_create_partition(&disk, SizeRequest::UseMaximum, FileSystemKind::Fat32, None)
                 .unwrap_err();
-        assert!(err.to_string().contains("외장 미디어"));
+        assert!(err.to_string().contains("not external media"));
     }
 
     fn mounted_fat32_partition() -> Partition {
@@ -961,7 +961,7 @@ mod tests {
     fn plan_set_label_rejects_unknown_partition() {
         let disk = usb_disk_with_partition();
         let err = plan_set_label(&disk, "no-such-id", "X".into()).unwrap_err();
-        assert!(err.to_string().contains("찾을 수 없"));
+        assert!(err.to_string().contains("not found"));
     }
 
     #[test]
@@ -969,7 +969,7 @@ mod tests {
         let mut disk = usb_disk_with_partition();
         disk.partitions[0].drive_letter = None;
         let err = plan_set_label(&disk, "test-usb#1-part2", "NEW".into()).unwrap_err();
-        assert!(err.to_string().contains("드라이브 문자"));
+        assert!(err.to_string().contains("drive letter"));
     }
 
     #[test]
@@ -978,7 +978,7 @@ mod tests {
         // FAT32 max 11 chars
         let err =
             plan_set_label(&disk, "test-usb#1-part2", "TOO-LONG-FOR-FAT32".into()).unwrap_err();
-        assert!(err.to_string().contains("라벨"));
+        assert!(err.to_string().contains("Label"));
     }
 
     #[test]
@@ -1003,7 +1003,7 @@ mod tests {
         disk.partitions[0].drive_letter = None;
         disk.partitions[0].is_in_use = false;
         let err = plan_dismount(&disk, "test-usb#1-part2").unwrap_err();
-        assert!(err.to_string().contains("이미"));
+        assert!(err.to_string().contains("already"));
     }
 
     #[test]
@@ -1020,7 +1020,7 @@ mod tests {
         disk.partitions[0].drive_letter = None;
         disk.partitions[0].is_in_use = false;
         let plan = plan_delete_partition(&disk, "test-usb#1-part2").expect("plan");
-        assert!(plan.summary.contains("영구히"));
+        assert!(plan.summary.contains("permanently"));
         assert_eq!(plan.partition.index, 2);
     }
 
@@ -1028,7 +1028,7 @@ mod tests {
     fn plan_delete_rejects_mounted() {
         let disk = usb_disk_with_partition(); // is_in_use = true, drive_letter = E
         let err = plan_delete_partition(&disk, "test-usb#1-part2").unwrap_err();
-        assert!(err.to_string().contains("마운트"));
+        assert!(err.to_string().contains("mount"));
     }
 
     #[test]
@@ -1045,7 +1045,7 @@ mod tests {
     fn plan_delete_rejects_unknown_partition() {
         let disk = usb_disk_with_partition();
         let err = plan_delete_partition(&disk, "no-such-id").unwrap_err();
-        assert!(err.to_string().contains("찾을 수 없"));
+        assert!(err.to_string().contains("not found"));
     }
 
     #[test]
@@ -1071,7 +1071,7 @@ mod tests {
             max_bytes: 2_000_000_000,
         };
         let err = validate_resize_size(1_000_000_000, &limits).unwrap_err();
-        assert!(err.to_string().contains("변경 없음"));
+        assert!(err.to_string().contains("No change"));
     }
 
     #[test]
@@ -1082,7 +1082,7 @@ mod tests {
             max_bytes: 2_000_000_000,
         };
         let err = validate_resize_size(100_000_000, &limits).unwrap_err();
-        assert!(err.to_string().contains("최소"));
+        assert!(err.to_string().contains("minimum"));
     }
 
     #[test]
@@ -1093,7 +1093,7 @@ mod tests {
             max_bytes: 2_000_000_000,
         };
         let err = validate_resize_size(3_000_000_000, &limits).unwrap_err();
-        assert!(err.to_string().contains("최대"));
+        assert!(err.to_string().contains("maximum"));
     }
 
     #[test]

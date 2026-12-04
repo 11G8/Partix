@@ -16,7 +16,7 @@
 
 #[cfg(windows)]
 fn main() {
-    use parq_lib::raw_io;
+    use partix_lib::raw_io;
     use sha2::{Digest, Sha256};
 
     let args: Vec<String> = std::env::args().collect();

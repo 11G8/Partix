@@ -40,19 +40,19 @@ fn validate_boot_sector(bytes: &[u8], sector_bytes: u64, length_sectors: u64) ->
         || bytes[BOOT_SIGNATURE_OFFSET + 1] != 0xAA
     {
         return Err(ParqError::ValidationFailed(
-            "NTFS boot sector 서명/OEM ID가 올바르지 않습니다".into(),
+            "Invalid NTFS boot sector signature/OEM ID".into(),
         ));
     }
     if u64::from(read_u16(bytes, BYTES_PER_SECTOR_OFFSET)) != sector_bytes {
         return Err(ParqError::ValidationFailed(format!(
-            "NTFS bytes-per-sector가 디스크 논리 섹터와 다릅니다: ntfs={}, disk={sector_bytes}",
+            "NTFS bytes-per-sector differs from the disk logical sector size: ntfs={}, disk={sector_bytes}",
             read_u16(bytes, BYTES_PER_SECTOR_OFFSET)
         )));
     }
     let total_sectors = read_u64(bytes, TOTAL_SECTORS_OFFSET);
     if total_sectors == 0 || total_sectors > length_sectors {
         return Err(ParqError::ValidationFailed(format!(
-            "NTFS total sectors가 파티션 범위를 벗어납니다: ntfs={total_sectors}, partition={length_sectors}"
+            "NTFS total sectors exceed the partition range: ntfs={total_sectors}, partition={length_sectors}"
         )));
     }
     Ok(())
@@ -70,7 +70,7 @@ pub(super) fn validate_move_source(
 ) -> Result<()> {
     if length_sectors < 2 {
         return Err(ParqError::ValidationFailed(
-            "NTFS 파티션 길이가 너무 작습니다".into(),
+            "NTFS partition length is too small".into(),
         ));
     }
     let sector_bytes = disk.geometry().logical_sector_bytes as u64;
@@ -107,7 +107,7 @@ pub(super) fn validate_move_source(
             .any(|backup| volume_serial(primary) == volume_serial(backup))
     }) {
         return Err(ParqError::ValidationFailed(
-            "이동 원본/대상에서 일치하는 NTFS primary/backup boot sector를 찾지 못했습니다".into(),
+            "No matching NTFS primary/backup boot sector found at the move source/target".into(),
         ));
     }
     Ok(())
@@ -115,15 +115,15 @@ pub(super) fn validate_move_source(
 
 fn patch_hidden_sectors(bytes: &mut [u8], old_start_lba: u64, new_start_lba: u64) -> Result<()> {
     let old_start: u32 = old_start_lba.try_into().map_err(|_| {
-        ParqError::ValidationFailed("NTFS hidden sectors의 u32 범위를 초과했습니다".into())
+        ParqError::ValidationFailed("NTFS hidden sectors exceed the u32 range".into())
     })?;
     let new_start: u32 = new_start_lba.try_into().map_err(|_| {
-        ParqError::ValidationFailed("NTFS hidden sectors의 u32 범위를 초과했습니다".into())
+        ParqError::ValidationFailed("NTFS hidden sectors exceed the u32 range".into())
     })?;
     let current = read_u32(bytes, HIDDEN_SECTORS_OFFSET);
     if current != old_start && current != new_start {
         return Err(ParqError::ValidationFailed(format!(
-            "NTFS hidden sectors가 이동 계획과 다릅니다: current={current}, old={old_start}, new={new_start}"
+            "NTFS hidden sectors differ from the move plan: current={current}, old={old_start}, new={new_start}"
         )));
     }
     bytes[HIDDEN_SECTORS_OFFSET..HIDDEN_SECTORS_OFFSET + 4]

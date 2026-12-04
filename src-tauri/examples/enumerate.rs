@@ -5,7 +5,7 @@
 // 디스크/파티션 정보 + 각 디스크의 safety 검증 결과를 출력. 어떤 쓰기도 하지 않음.
 // 내부 디스크에 대한 작업이 필요하면 PARQ_DEV_ALLOW_INTERNAL_DISKS=1 로 실행.
 
-use parq_lib::{disk, safety};
+use partix_lib::{disk, safety};
 
 fn main() {
     let disks = match disk::enumerate() {

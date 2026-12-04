@@ -21,7 +21,7 @@ pub use error::{ParqError, Result};
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> anyhow::Result<()> {
     init_tracing();
-    info!(target: "parq::startup", "Parq starting");
+    info!(target: "parq::startup", "Partix starting");
 
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -44,7 +44,7 @@ pub fn run() -> anyhow::Result<()> {
             commands::v2::execute_move_partition_dangerous,
         ])
         .run(tauri::generate_context!())
-        .context("Tauri 애플리케이션 실행 실패")
+        .context("Failed to run the Tauri application")
 }
 
 fn init_tracing() {

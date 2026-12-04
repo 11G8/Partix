@@ -41,11 +41,11 @@ pub async fn plan_create_partition(
     })
     .await
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_create_partition 워커 패닉");
-        format!("plan_create_partition 작업이 비정상 종료되었습니다: {e}")
+        error!(target: "parq::commands", error = %e, "plan_create_partition worker panicked");
+        format!("plan_create_partition terminated abnormally: {e}")
     })?
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_create_partition 실패");
+        error!(target: "parq::commands", error = %e, "plan_create_partition failed");
         e.to_string()
     })
 }
@@ -62,11 +62,11 @@ pub async fn execute_create_partition_dangerous(
     tauri::async_runtime::spawn_blocking(move || partition::execute_create_partition(plan))
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_create_partition 워커 패닉");
-            format!("execute_create_partition 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "execute_create_partition worker panicked");
+            format!("execute_create_partition terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_create_partition 실패");
+            error!(target: "parq::commands", error = %e, "execute_create_partition failed");
             e.to_string()
         })
 }
@@ -85,11 +85,11 @@ pub async fn plan_set_label(
     })
     .await
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_set_label 워커 패닉");
-        format!("plan_set_label 작업이 비정상 종료되었습니다: {e}")
+        error!(target: "parq::commands", error = %e, "plan_set_label worker panicked");
+        format!("plan_set_label terminated abnormally: {e}")
     })?
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_set_label 실패");
+        error!(target: "parq::commands", error = %e, "plan_set_label failed");
         e.to_string()
     })
 }
@@ -100,11 +100,11 @@ pub async fn execute_set_label_dangerous(plan: SetLabelPlan) -> Result<(), Strin
     tauri::async_runtime::spawn_blocking(move || partition::execute_set_label(plan))
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_set_label 워커 패닉");
-            format!("execute_set_label 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "execute_set_label worker panicked");
+            format!("execute_set_label terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_set_label 실패");
+            error!(target: "parq::commands", error = %e, "execute_set_label failed");
             e.to_string()
         })
 }
@@ -122,11 +122,11 @@ pub async fn plan_delete_partition(
     })
     .await
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_delete_partition 워커 패닉");
-        format!("plan_delete_partition 작업이 비정상 종료되었습니다: {e}")
+        error!(target: "parq::commands", error = %e, "plan_delete_partition worker panicked");
+        format!("plan_delete_partition terminated abnormally: {e}")
     })?
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_delete_partition 실패");
+        error!(target: "parq::commands", error = %e, "plan_delete_partition failed");
         e.to_string()
     })
 }
@@ -137,11 +137,11 @@ pub async fn execute_delete_partition_dangerous(plan: DeletePartitionPlan) -> Re
     tauri::async_runtime::spawn_blocking(move || partition::execute_delete_partition(plan))
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_delete_partition 워커 패닉");
-            format!("execute_delete_partition 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "execute_delete_partition worker panicked");
+            format!("execute_delete_partition terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_delete_partition 실패");
+            error!(target: "parq::commands", error = %e, "execute_delete_partition failed");
             e.to_string()
         })
 }
@@ -159,11 +159,11 @@ pub async fn plan_dismount(
     })
     .await
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_dismount 워커 패닉");
-        format!("plan_dismount 작업이 비정상 종료되었습니다: {e}")
+        error!(target: "parq::commands", error = %e, "plan_dismount worker panicked");
+        format!("plan_dismount terminated abnormally: {e}")
     })?
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_dismount 실패");
+        error!(target: "parq::commands", error = %e, "plan_dismount failed");
         e.to_string()
     })
 }
@@ -176,11 +176,11 @@ pub async fn execute_dismount_dangerous(plan: DismountPlan) -> Result<(), String
     tauri::async_runtime::spawn_blocking(move || partition::execute_dismount(plan))
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_dismount 워커 패닉");
-            format!("execute_dismount 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "execute_dismount worker panicked");
+            format!("execute_dismount terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_dismount 실패");
+            error!(target: "parq::commands", error = %e, "execute_dismount failed");
             e.to_string()
         })
 }
@@ -199,11 +199,11 @@ pub async fn get_resize_limits(
     })
     .await
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "get_resize_limits 워커 패닉");
-        format!("get_resize_limits 작업이 비정상 종료되었습니다: {e}")
+        error!(target: "parq::commands", error = %e, "get_resize_limits worker panicked");
+        format!("get_resize_limits terminated abnormally: {e}")
     })?
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "get_resize_limits 실패");
+        error!(target: "parq::commands", error = %e, "get_resize_limits failed");
         e.to_string()
     })
 }
@@ -222,11 +222,11 @@ pub async fn plan_resize_partition(
     })
     .await
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_resize_partition 워커 패닉");
-        format!("plan_resize_partition 작업이 비정상 종료되었습니다: {e}")
+        error!(target: "parq::commands", error = %e, "plan_resize_partition worker panicked");
+        format!("plan_resize_partition terminated abnormally: {e}")
     })?
     .map_err(|e| {
-        error!(target: "parq::commands", error = %e, "plan_resize_partition 실패");
+        error!(target: "parq::commands", error = %e, "plan_resize_partition failed");
         e.to_string()
     })
 }
@@ -239,11 +239,11 @@ pub async fn execute_resize_partition_dangerous(
     tauri::async_runtime::spawn_blocking(move || partition::execute_resize_partition(plan))
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_resize_partition 워커 패닉");
-            format!("execute_resize_partition 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "execute_resize_partition worker panicked");
+            format!("execute_resize_partition terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "execute_resize_partition 실패");
+            error!(target: "parq::commands", error = %e, "execute_resize_partition failed");
             e.to_string()
         })
 }

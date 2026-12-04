@@ -20,11 +20,11 @@ pub async fn list_transactions() -> Result<Vec<TransactionLog>, String> {
     tauri::async_runtime::spawn_blocking(transaction::list_logs)
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "list_transactions 워커 패닉");
-            format!("list_transactions 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "list_transactions worker panicked");
+            format!("list_transactions terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "list_transactions 실패");
+            error!(target: "parq::commands", error = %e, "list_transactions failed");
             e.to_string()
         })
 }
@@ -39,11 +39,11 @@ pub async fn list_disks() -> Result<Vec<Disk>, String> {
     tauri::async_runtime::spawn_blocking(disk::enumerate)
         .await
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "list_disks 워커 패닉");
-            format!("디스크 열거 작업이 비정상 종료되었습니다: {e}")
+            error!(target: "parq::commands", error = %e, "list_disks worker panicked");
+            format!("Disk enumeration terminated abnormally: {e}")
         })?
         .map_err(|e| {
-            error!(target: "parq::commands", error = %e, "list_disks 실패");
+            error!(target: "parq::commands", error = %e, "list_disks failed");
             e.to_string()
         })
 }

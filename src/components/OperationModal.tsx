@@ -1,12 +1,12 @@
-// 파괴적 작업의 4단계 (form → plan/preview → confirm → execute) 를 처리하는 모달.
+// Modal that drives the 4 stages of a destructive operation (form → plan/preview → confirm → execute).
 //
-// CLAUDE.md 의 위험 작업 처리 원칙을 따라:
-// 1. 사용자가 폼에 파라미터 입력
-// 2. 백엔드에 plan_* 호출 (read-only 검증)
-// 3. plan 요약 + 디스크 모델명 타이핑 확인
-// 4. execute_*_dangerous 호출
+// Following the dangerous-operation principles in CLAUDE.md:
+// 1. The user enters parameters in the form
+// 2. Call plan_* on the backend (read-only validation)
+// 3. Show the plan summary + confirm by typing the disk model
+// 4. Call execute_*_dangerous
 //
-// 라벨 변경 / 파티션 생성 두 가지 작업을 동일한 흐름으로 처리한다.
+// All operations (label change, create, delete, dismount, resize) share the same flow.
 
 import { useEffect, useState } from "react";
 import type {
@@ -45,7 +45,7 @@ export type Operation =
       kind: "resizePartition";
       disk: Disk;
       partition: Partition;
-      /** 드래그-리사이즈에서 미리 채울 초기 newSizeBytes. 모달이 limits 의 [min, max] 로 클램프함. */
+      /** Initial newSizeBytes prefilled by drag-resize. The modal clamps it to the limits' [min, max]. */
       initialSizeBytes?: number;
     };
 
@@ -91,10 +91,10 @@ function isValidLabelChar(c: string): boolean {
 
 function validateLabel(label: string, fs: FileSystemKind): string | null {
   if (label.length > maxLabelLen(fs)) {
-    return `라벨이 너무 깁니다 (${fs} 최대 ${maxLabelLen(fs)}자)`;
+    return `Label is too long (${fs} max ${maxLabelLen(fs)} characters)`;
   }
   if (![...label].every(isValidLabelChar)) {
-    return "라벨은 ASCII 영숫자, 공백, '-', '_' 만 허용합니다";
+    return "Labels may only contain ASCII letters, digits, spaces, '-' and '_'";
   }
   return null;
 }
@@ -105,7 +105,7 @@ function errorMessage(err: unknown): string {
   return String(err);
 }
 
-// SI base-10 (Get-Disk / lsblk 관행) — 사용자가 입력한 GB / TB 와 일치시킨다.
+// SI base-10 (Get-Disk / lsblk convention), so it matches the GB / TB the user types.
 type SizeUnit = "MB" | "GB" | "TB";
 
 function unitFactor(u: SizeUnit): number {
@@ -135,17 +135,17 @@ export default function OperationModal({
 }: Props) {
   const [phase, setPhase] = useState<Phase>({ stage: "form" });
 
-  // create_partition form 상태
+  // create_partition form state
   const [sizeMode, setSizeMode] = useState<"max" | "value">("max");
   const [sizeAmount, setSizeAmount] = useState<string>("");
   const [sizeUnit, setSizeUnit] = useState<SizeUnit>("GB");
   const [fileSystem, setFileSystem] = useState<FileSystemKind>("FAT32");
   const [label, setLabel] = useState<string>("");
 
-  // set_label form 상태
+  // set_label form state
   const [newLabel, setNewLabel] = useState<string>("");
 
-  // resize form 상태
+  // resize form state
   const [resizeLimits, setResizeLimits] = useState<ResizeLimits | null>(null);
   const [resizeNewBytes, setResizeNewBytes] = useState<number>(0);
 
@@ -163,7 +163,7 @@ export default function OperationModal({
     setResizeNewBytes(0);
 
     if (operation.kind === "resizePartition") {
-      // 리사이즈는 form 표시 전에 먼저 한계를 조회.
+      // For resize, fetch the limits before showing the form.
       setPhase({ stage: "loadingLimits" });
       let cancelled = false;
       const initial = operation.initialSizeBytes;
@@ -171,7 +171,7 @@ export default function OperationModal({
         .then((limits) => {
           if (cancelled) return;
           setResizeLimits(limits);
-          // 드래그가 보낸 초기값이 있으면 limits 로 클램프해서 사용. 없으면 현재 크기.
+          // If drag sent an initial value, clamp it to the limits. Otherwise use the current size.
           const seed =
             initial !== undefined
               ? Math.min(Math.max(initial, limits.minBytes), limits.maxBytes)
@@ -214,14 +214,14 @@ export default function OperationModal({
       }
       if (operation.kind === "resizePartition") {
         if (!resizeLimits) {
-          setPhase({ stage: "error", message: "리사이즈 한계가 로드되지 않았습니다" });
+          setPhase({ stage: "error", message: "Resize limits were not loaded" });
           return;
         }
         if (
           !Number.isFinite(resizeNewBytes) ||
           resizeNewBytes <= 0
         ) {
-          setPhase({ stage: "error", message: "유효한 크기를 입력하세요" });
+          setPhase({ stage: "error", message: "Enter a valid size" });
           return;
         }
         const plan = await planResizePartition(
@@ -248,7 +248,7 @@ export default function OperationModal({
           if (!Number.isFinite(amount) || amount <= 0) {
             setPhase({
               stage: "error",
-              message: "크기는 양의 숫자여야 합니다",
+              message: "Size must be a positive number",
             });
             return;
           }
@@ -309,14 +309,14 @@ export default function OperationModal({
 
   const title =
     operation.kind === "createPartition"
-      ? `파티션 생성 — 디스크 #${operation.disk.number}`
+      ? `Create partition: disk #${operation.disk.number}`
       : operation.kind === "setLabel"
-        ? `라벨 변경 — 파티션 #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`
+        ? `Change label: partition #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`
         : operation.kind === "deletePartition"
-          ? `파티션 삭제 — 파티션 #${operation.partition.index}`
+          ? `Delete partition: partition #${operation.partition.index}`
           : operation.kind === "dismount"
-            ? `드라이브 문자 제거 — 파티션 #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`
-            : `리사이즈 — 파티션 #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`;
+            ? `Remove drive letter: partition #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`
+            : `Resize: partition #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`;
 
   return (
     <div
@@ -331,14 +331,14 @@ export default function OperationModal({
             type="button"
             onClick={onClose}
             className="rounded px-2 py-0.5 text-sm text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
-            aria-label="닫기"
+            aria-label="Close"
           >
             ✕
           </button>
         </header>
 
         {phase.stage === "loadingLimits" && (
-          <p className="text-sm text-neutral-400">리사이즈 한계 조회 중...</p>
+          <p className="text-sm text-neutral-400">Fetching resize limits...</p>
         )}
 
         {phase.stage === "form" && (
@@ -365,7 +365,7 @@ export default function OperationModal({
         )}
 
         {phase.stage === "loadingPlan" && (
-          <p className="text-sm text-neutral-400">plan 계산 중...</p>
+          <p className="text-sm text-neutral-400">Computing plan...</p>
         )}
 
         {phase.stage === "preview" && (
@@ -385,18 +385,18 @@ export default function OperationModal({
         )}
 
         {phase.stage === "loadingExecute" && (
-          <p className="text-sm text-amber-400">실행 중... 중단하지 마세요.</p>
+          <p className="text-sm text-amber-400">Running... do not interrupt.</p>
         )}
 
         {phase.stage === "done" && (
           <div className="space-y-3">
-            <p className="text-sm text-emerald-400">완료. 트랜잭션 commit 됨.</p>
+            <p className="text-sm text-emerald-400">Done. Transaction committed.</p>
             <button
               type="button"
               onClick={onClose}
               className="rounded bg-neutral-700 px-4 py-1.5 text-sm text-neutral-100 hover:bg-neutral-600"
             >
-              닫기
+              Close
             </button>
           </div>
         )}
@@ -412,14 +412,14 @@ export default function OperationModal({
                 onClick={() => setPhase({ stage: "form" })}
                 className="rounded bg-neutral-700 px-4 py-1.5 text-sm text-neutral-100 hover:bg-neutral-600"
               >
-                다시 시도
+                Try again
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 className="rounded px-4 py-1.5 text-sm text-neutral-400 hover:text-neutral-200"
               >
-                닫기
+                Close
               </button>
             </div>
           </div>
@@ -482,7 +482,7 @@ function FormView(props: FormViewProps) {
     >
       {operation.kind === "createPartition" && (
         <>
-          <Field label="크기">
+          <Field label="Size">
             <div className="flex gap-2">
               <select
                 value={sizeMode}
@@ -491,8 +491,8 @@ function FormView(props: FormViewProps) {
                 }
                 className="rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
               >
-                <option value="max">최대 가용</option>
-                <option value="value">크기 지정</option>
+                <option value="max">Maximum available</option>
+                <option value="value">Custom size</option>
               </select>
               {sizeMode === "value" && (
                 <>
@@ -503,7 +503,7 @@ function FormView(props: FormViewProps) {
                     min={0}
                     step="any"
                     required
-                    placeholder="예: 1.5"
+                    placeholder="e.g. 1.5"
                     className="flex-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
                   />
                   <select
@@ -529,7 +529,7 @@ function FormView(props: FormViewProps) {
             )}
           </Field>
 
-          <Field label="파일시스템">
+          <Field label="File system">
             <select
               value={fileSystem}
               onChange={(e) => setFileSystem(e.target.value as FileSystemKind)}
@@ -541,13 +541,13 @@ function FormView(props: FormViewProps) {
             </select>
           </Field>
 
-          <Field label={`라벨 (선택, 최대 ${maxLabelLen(fileSystem)}자, ASCII)`}>
+          <Field label={`Label (optional, max ${maxLabelLen(fileSystem)} chars, ASCII)`}>
             <input
               type="text"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               maxLength={maxLabelLen(fileSystem)}
-              placeholder="(없음)"
+              placeholder="(none)"
               className="w-full rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
             />
           </Field>
@@ -556,7 +556,7 @@ function FormView(props: FormViewProps) {
 
       {operation.kind === "setLabel" && (
         <Field
-          label={`새 라벨 (최대 ${maxLabelLen(operation.partition.fileSystem)}자, ASCII)`}
+          label={`New label (max ${maxLabelLen(operation.partition.fileSystem)} chars, ASCII)`}
         >
           <input
             type="text"
@@ -568,41 +568,41 @@ function FormView(props: FormViewProps) {
             className="w-full rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
           />
           <p className="mt-1 text-xs text-neutral-500">
-            현재 라벨: {operation.partition.label ?? "(없음)"}
+            Current label: {operation.partition.label ?? "(none)"}
           </p>
         </Field>
       )}
 
       {operation.kind === "deletePartition" && (
         <div className="rounded border border-red-900 bg-red-950/30 p-3 text-sm text-red-200 space-y-1">
-          <p className="font-medium">⚠ 데이터 영구 손실</p>
+          <p className="font-medium">⚠ Permanent data loss</p>
           <p className="text-xs text-red-300">
-            파티션 #{operation.partition.index}{" "}
+            Partition #{operation.partition.index}{" "}
             {operation.partition.driveLetter
               ? `(${operation.partition.driveLetter}:)`
               : ""}{" "}
             · {operation.partition.fileSystem} ·{" "}
             {formatBytes(operation.partition.sizeBytes)}
             {operation.partition.label
-              ? ` · 라벨 "${operation.partition.label}"`
+              ? ` · label "${operation.partition.label}"`
               : ""}
           </p>
           <p className="mt-2 text-xs text-red-300">
-            이 파티션의 모든 데이터가 영구히 사라집니다. 복구할 수 없습니다.
+            All data on this partition will be permanently erased. It cannot be recovered.
           </p>
         </div>
       )}
 
       {operation.kind === "dismount" && (
         <div className="rounded border border-amber-900 bg-amber-950/30 p-3 text-sm text-amber-100 space-y-1">
-          <p className="font-medium">드라이브 문자 제거</p>
+          <p className="font-medium">Remove drive letter</p>
           <p className="text-xs text-amber-200">
-            파티션 #{operation.partition.index} (
-            {operation.partition.driveLetter}:) 의 드라이브 문자만 제거합니다.
-            데이터는 유지되며 다시 마운트할 수 있습니다.
+            Only removes the drive letter of partition #{operation.partition.index} (
+            {operation.partition.driveLetter}:). The data is kept and it can be
+            mounted again.
           </p>
           <p className="mt-2 text-xs text-amber-300">
-            보통 파티션 삭제 / 재포맷 전 단계로 사용합니다.
+            Usually done before deleting / reformatting a partition.
           </p>
         </div>
       )}
@@ -611,9 +611,9 @@ function FormView(props: FormViewProps) {
         <>
           {operation.disk.isSystem && operation.partition.isBoot && (
             <div className="rounded border border-red-800 bg-red-950/40 p-3 text-xs text-red-200">
-              Windows가 현재 사용 중인 시스템 볼륨을 온라인 리사이즈합니다. BitLocker가
-              해제되어 있고 Windows가 보고한 지원 범위 안에서만 실행됩니다. 이동은 포함되지
-              않습니다.
+              This resizes the system volume Windows is currently running from, online. It only
+              runs with BitLocker off and within the range Windows reports as supported. It does
+              not move the partition.
             </div>
           )}
           <ResizeForm
@@ -630,7 +630,7 @@ function FormView(props: FormViewProps) {
           onClick={onCancel}
           className="rounded px-4 py-1.5 text-sm text-neutral-400 hover:text-neutral-200"
         >
-          취소
+          Cancel
         </button>
         <button
           type="submit"
@@ -640,7 +640,7 @@ function FormView(props: FormViewProps) {
               : "bg-amber-700 text-amber-50 hover:bg-amber-600"
           }`}
         >
-          plan 미리보기
+          Preview plan
         </button>
       </div>
     </form>
@@ -676,8 +676,8 @@ function PreviewView(props: PreviewProps) {
       </pre>
       <div className="rounded border border-red-900 bg-red-950/30 p-3 text-sm text-red-300">
         {systemResize
-          ? "시스템 볼륨 리사이즈입니다. VM 스냅샷 또는 백업을 확인한 뒤 다음 문구를 정확히 입력하세요:"
-          : "이 작업은 되돌릴 수 없을 수 있습니다. 확인하려면 디스크 모델명을 정확히 입력하세요:"}
+          ? "This is a system volume resize. Make sure you have a VM snapshot or a backup, then type exactly:"
+          : "This operation may not be reversible. To confirm, type the disk model exactly:"}
         <span className="ml-1 font-mono text-red-200">{confirmation}</span>
       </div>
       <input
@@ -694,7 +694,7 @@ function PreviewView(props: PreviewProps) {
           onClick={onCancel}
           className="rounded px-4 py-1.5 text-sm text-neutral-400 hover:text-neutral-200"
         >
-          취소
+          Cancel
         </button>
         <button
           type="button"
@@ -702,7 +702,7 @@ function PreviewView(props: PreviewProps) {
           disabled={!typedMatches}
           className="rounded bg-red-700 px-4 py-1.5 text-sm font-medium text-red-50 hover:bg-red-600 disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-500"
         >
-          실행
+          Execute
         </button>
       </div>
     </div>
@@ -733,11 +733,11 @@ interface ResizeFormProps {
 }
 
 function ResizeForm({ limits, newBytes, setNewBytes }: ResizeFormProps) {
-  // 입력 단계 단위는 사용자 경험을 위해 1MB.
+  // Slider step is 1 MB for a better user experience.
   const STEP = 1_000_000;
 
-  // 사용자가 MB / GB / TB 중 편한 단위로 정확한 숫자를 입력할 수도 있음.
-  // 디스크 크기에 따라 합리적인 기본 단위 선택.
+  // The user can also type an exact number in MB / GB / TB.
+  // Pick a sensible default unit based on the disk size.
   const [unit, setUnit] = useState<SizeUnit>(() =>
     limits.maxBytes >= 1_000_000_000_000
       ? "TB"
@@ -763,29 +763,29 @@ function ResizeForm({ limits, newBytes, setNewBytes }: ResizeFormProps) {
 
   const direction =
     newBytes > limits.currentBytes
-      ? `+${formatBytes(newBytes - limits.currentBytes)} 확장`
+      ? `Grow by ${formatBytes(newBytes - limits.currentBytes)}`
       : newBytes < limits.currentBytes
-        ? `-${formatBytes(limits.currentBytes - newBytes)} 축소`
-        : "변경 없음";
+        ? `Shrink by ${formatBytes(limits.currentBytes - newBytes)}`
+        : "No change";
 
   return (
     <div className="space-y-3">
       <div className="text-xs text-neutral-400 space-y-0.5">
         <p>
-          <span className="text-neutral-500">현재:</span>{" "}
+          <span className="text-neutral-500">Current:</span>{" "}
           {formatBytes(limits.currentBytes)} ({limits.currentBytes.toLocaleString()} B)
         </p>
         <p>
-          <span className="text-neutral-500">최소 (Windows 한계):</span>{" "}
+          <span className="text-neutral-500">Minimum (Windows limit):</span>{" "}
           {formatBytes(limits.minBytes)}
         </p>
         <p>
-          <span className="text-neutral-500">최대 (인접 미할당 포함):</span>{" "}
+          <span className="text-neutral-500">Maximum (incl. adjacent unallocated):</span>{" "}
           {formatBytes(limits.maxBytes)}
         </p>
       </div>
 
-      <Field label="새 크기">
+      <Field label="New size">
         <input
           type="range"
           min={limits.minBytes}
@@ -823,7 +823,7 @@ function ResizeForm({ limits, newBytes, setNewBytes }: ResizeFormProps) {
 
       {newBytes < limits.currentBytes && (
         <p className="text-[11px] text-neutral-500">
-          축소 시 Windows 가 immovable 파일 (MFT, 페이지파일 등) 위치에 의해 제한됩니다.
+          When shrinking, Windows is limited by where unmovable files (MFT, page file, etc.) are located.
         </p>
       )}
     </div>

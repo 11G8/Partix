@@ -13,8 +13,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use parq_lib::disk::{self, FileSystemKind};
-use parq_lib::partition::{self, SizeRequest};
+use partix_lib::disk::{self, FileSystemKind};
+use partix_lib::partition::{self, SizeRequest};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

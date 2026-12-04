@@ -8,8 +8,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use parq_lib::disk;
-use parq_lib::partition;
+use partix_lib::disk;
+use partix_lib::partition;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

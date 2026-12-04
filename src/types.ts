@@ -1,7 +1,7 @@
-// 백엔드 (Tauri command) 와 공유하는 도메인 타입 선언.
+// Domain types shared with the backend (Tauri commands).
 //
-// 백엔드의 Rust struct (serde) 와 형태가 일치해야 한다.
-// 수정 시 양쪽을 함께 갱신하고, 통합 테스트로 round-trip 을 검증한다.
+// They must match the shape of the backend Rust structs (serde).
+// When changing them, update both sides and verify the round-trip with integration tests.
 
 export type BusType =
   | "USB"
@@ -30,7 +30,7 @@ export type BitLockerStatus =
   | "Unknown";
 
 export interface Disk {
-  /** 안정적인 식별자 (시리얼 또는 디스크 ID). 디스크 번호는 매번 바뀌므로 사용 금지. */
+  /** Stable identifier (serial or disk ID). Do not use the disk number: it changes between boots. */
   id: string;
   number: number;
   model: string;
@@ -42,14 +42,14 @@ export interface Disk {
   isSystem: boolean;
   isReadOnly: boolean;
   partitions: Partition[];
-  /** 백엔드 safety V1 가드 (PARQ_DEV_ALLOW_INTERNAL_DISKS 환경변수 반영) 통과 여부. */
+  /** Whether the disk passes the backend safety V1 guard (honours the PARQ_DEV_ALLOW_INTERNAL_DISKS env var). */
   isWritableV1: boolean;
 }
 
 export interface Partition {
   id: string;
   index: number;
-  /** 디스크 시작 LBA */
+  /** Offset from the start of the disk */
   offsetBytes: number;
   sizeBytes: number;
   driveLetter: string | null;
@@ -59,13 +59,13 @@ export interface Partition {
   isSystem: boolean;
   isHidden: boolean;
   bitlockerStatus: BitLockerStatus;
-  /** 마운트되어 사용 중이면 true — V1 에서 쓰기 작업 차단의 1차 신호. */
+  /** True when mounted and in use: the primary signal for blocking writes in V1. */
   isInUse: boolean;
 }
 
-// ===== 파괴적 작업 plan / 파라미터 타입 — backend partition 모듈과 일치해야 함 =====
+// ===== Destructive operation plan / parameter types: must match the backend partition module =====
 
-// 백엔드 partition::SizeRequest 와 일치 (serde rename_all = "camelCase").
+// Matches backend partition::SizeRequest (serde rename_all = "camelCase").
 export type SizeRequest =
   | { kind: "bytes"; value: number }
   | { kind: "useMaximum" };
@@ -115,7 +115,7 @@ export interface ResizePartitionPlan {
   summary: string;
 }
 
-// ===== V2 파티션 이동 (destructive, 알파 게이트 뒤) — backend commands::v2 DTO 와 일치 =====
+// ===== V2 partition move (destructive, behind the alpha gate): matches backend commands::v2 DTOs =====
 
 export interface MovePartitionPlan {
   diskNumber: number;
@@ -136,12 +136,12 @@ export interface MovePartitionResult {
   resumed: boolean;
 }
 
-// ===== 트랜잭션 로그 (read-only) =====
+// ===== Transaction log (read-only) =====
 //
-// 다른 IPC 타입과 달리 snake_case 필드를 사용한다 — 백엔드 transaction::TransactionLog
-// 가 디스크에 직접 fsync 하는 JSON 파일 포맷이고, 그 포맷이 디버깅 / 수동 분석의 1차
-// 인터페이스이기 때문에 일관된 한 가지 표기를 유지한다 (snake_case).
-// 기존에 저장된 로그 파일과의 호환성을 위해서도 변경 불가.
+// Unlike the other IPC types this uses snake_case fields: backend transaction::TransactionLog
+// is the JSON file format fsynced straight to disk, and that format is the primary interface
+// for debugging / manual analysis, so it keeps one consistent spelling (snake_case).
+// It also cannot change, for compatibility with log files already on disk.
 
 export type StepStatus = "pending" | "running" | "done" | "failed";
 

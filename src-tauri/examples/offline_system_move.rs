@@ -4,8 +4,8 @@ mod windows_main {
     use std::io::Write as _;
     use std::path::{Path, PathBuf};
 
-    use parq_lib::disk::{self, BitLockerStatus, FileSystemKind, PartitionStyle};
-    use parq_lib::{move_engine, raw_io, safety, ParqError, Result};
+    use partix_lib::disk::{self, BitLockerStatus, FileSystemKind, PartitionStyle};
+    use partix_lib::{move_engine, raw_io, safety, ParqError, Result};
     use serde::{Deserialize, Serialize};
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

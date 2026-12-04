@@ -32,7 +32,7 @@ pub struct PsOutput {
 /// 사용 권장.
 #[instrument(skip(script), fields(script_len = script.len()))]
 pub fn run_command(script: &str) -> Result<PsOutput> {
-    debug!(target: "parq::powershell", script = %script, "PowerShell 실행");
+    debug!(target: "parq::powershell", script = %script, "Running PowerShell");
     let output = Command::new("powershell.exe")
         .args([
             "-NoProfile",
@@ -43,7 +43,7 @@ pub fn run_command(script: &str) -> Result<PsOutput> {
             script,
         ])
         .output()
-        .map_err(|e| ParqError::Platform(format!("powershell.exe 실행 실패: {e}")))?;
+        .map_err(|e| ParqError::Platform(format!("Failed to run powershell.exe: {e}")))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -54,10 +54,10 @@ pub fn run_command(script: &str) -> Result<PsOutput> {
             target: "parq::powershell",
             exit = code,
             stderr = %stderr.trim(),
-            "PowerShell 실패"
+            "PowerShell failed"
         );
         return Err(ParqError::Platform(format!(
-            "PowerShell 실패 (exit={code}): {}",
+            "PowerShell failed (exit={code}): {}",
             stderr.trim()
         )));
     }
@@ -74,7 +74,7 @@ pub fn run_json<T: DeserializeOwned>(script: &str) -> Result<T> {
     let trimmed = out.stdout.trim();
     serde_json::from_str(trimmed).map_err(|e| {
         ParqError::Platform(format!(
-            "PowerShell JSON 파싱 실패: {e}\n원본 stdout: {}",
+            "Failed to parse PowerShell JSON: {e}\nraw stdout: {}",
             if trimmed.len() > 500 {
                 format!("{}…(truncated)", &trimmed[..500])
             } else {

@@ -11,7 +11,7 @@
 fn main() {
     use std::path::PathBuf;
 
-    use parq_lib::move_engine;
+    use partix_lib::move_engine;
 
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 7 {
@@ -45,7 +45,7 @@ fn main() {
 
     // 크기 상한 가드: open_writable 은 성공해도, 대상 디스크가 상한보다 크면 이동 자체를 막는다.
     // (plan_move 는 디스크를 안 열므로 여기서 geometry 확인 대신, execute 전에 read-only open 으로 검사)
-    if let Ok(rd) = parq_lib::raw_io::open_physical_drive_readonly(disk) {
+    if let Ok(rd) = partix_lib::raw_io::open_physical_drive_readonly(disk) {
         if rd.geometry().total_bytes > max_bytes {
             eprintln!(
                 "가드 중단: 디스크 크기 {} > 상한 {max_bytes}",

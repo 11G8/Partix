@@ -74,12 +74,12 @@ impl AlignedBuf {
     fn new(len: usize) -> Result<Self> {
         debug_assert!(len > 0);
         let layout = Layout::from_size_align(len, BUFFER_ALIGN)
-            .map_err(|e| ParqError::Platform(format!("정렬 버퍼 layout 실패: {e}")))?;
+            .map_err(|e| ParqError::Platform(format!("Aligned buffer layout failed: {e}")))?;
         // SAFETY: layout 의 size > 0 (호출자가 보장, chunk 는 최소 1 섹터). alloc 실패 시 null 체크.
         let ptr = unsafe { alloc(layout) };
         if ptr.is_null() {
             return Err(ParqError::Platform(format!(
-                "정렬 버퍼 할당 실패 ({len} bytes)"
+                "Aligned buffer allocation failed ({len} bytes)"
             )));
         }
         Ok(Self { ptr, len, layout })
@@ -173,7 +173,7 @@ pub fn open_physical_drive_readonly(number: u32) -> Result<RawDisk> {
         number,
         logical_sector = disk.geometry.logical_sector_bytes,
         total_bytes = disk.geometry.total_bytes,
-        "raw 디스크 읽기전용 open"
+        "Opening raw disk read-only"
     );
     Ok(disk)
 }
@@ -201,7 +201,7 @@ pub(super) fn query_geometry(handle: HANDLE) -> Result<DiskGeometry> {
     let bps = geo.Geometry.BytesPerSector;
     if bps == 0 {
         return Err(ParqError::Platform(
-            "디스크가 논리 섹터 크기 0 을 보고함".into(),
+            "Disk reported a logical sector size of 0".into(),
         ));
     }
     Ok(DiskGeometry {
@@ -220,14 +220,14 @@ fn read_sectors(disk: &RawDisk, lba: u64, count: u32, buf: &mut AlignedBuf) -> R
 
     if (buf.len as u64) < want {
         return Err(ParqError::ValidationFailed(format!(
-            "버퍼({} bytes)가 요청({want} bytes)보다 작음",
+            "Buffer ({} bytes) is smaller than the request ({want} bytes)",
             buf.len
         )));
     }
     // 디스크 범위 초과 방지.
     if lba.saturating_add(count as u64) > disk.geometry.sector_count() {
         return Err(ParqError::ValidationFailed(format!(
-            "읽기 범위 초과: lba={lba} count={count} > sector_count={}",
+            "Read out of range: lba={lba} count={count} > sector_count={}",
             disk.geometry.sector_count()
         )));
     }
@@ -247,7 +247,7 @@ fn read_sectors(disk: &RawDisk, lba: u64, count: u32, buf: &mut AlignedBuf) -> R
             .map_err(|e| map_win_err("ReadFile", &e))?;
         if read == 0 {
             return Err(ParqError::Platform(format!(
-                "예상보다 이른 EOF (lba={lba}, done={done}, want={want})"
+                "Unexpected early EOF (lba={lba}, done={done}, want={want})"
             )));
         }
         done += read as usize;
@@ -293,11 +293,11 @@ fn map_win_err(ctx: &str, e: &windows::core::Error) -> ParqError {
     let code = e.code().0;
     if code == E_ACCESS_DENIED {
         return ParqError::Platform(format!(
-            "{ctx}: 접근 거부 — 관리자 권한 필요 또는 디스크 사용 중 ({e})"
+            "{ctx}: access denied. Administrator rights are required, or the disk is in use ({e})"
         ));
     }
     if code == E_SHARING_VIOLATION {
-        return ParqError::ValidationFailed(format!("{ctx}: 볼륨이 사용 중입니다 ({e})"));
+        return ParqError::ValidationFailed(format!("{ctx}: the volume is in use ({e})"));
     }
     ParqError::Platform(format!("{ctx}: {e}"))
 }
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn aligned_buf_is_sector_aligned_and_usable() {
         let mut buf = AlignedBuf::new(4096).expect("alloc");
-        assert_eq!(buf.ptr as usize % BUFFER_ALIGN, 0, "버퍼가 정렬되지 않음");
+        assert_eq!(buf.ptr as usize % BUFFER_ALIGN, 0, "buffer is not aligned");
         // 쓰기/읽기 라운드트립으로 유효 메모리 확인.
         buf.as_mut_slice()[0] = 0xAB;
         buf.as_mut_slice()[4095] = 0xCD;

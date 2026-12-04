@@ -1,12 +1,12 @@
-// `%LOCALAPPDATA%\Parq\transactions\*.json` 의 트랜잭션 이력을 표시하는 read-only 패널.
-// 시작 시간 내림차순. 각 로그를 펼쳐서 step 별 진행 상태와 오류 detail 까지 확인 가능.
+// Read-only panel showing the transaction history in `%LOCALAPPDATA%\Parq\transactions\*.json`.
+// Sorted by start time, newest first. Each log expands to show per-step status and error details.
 
 import { useEffect, useState } from "react";
 import type { StepStatus, TransactionLog, TransactionStep } from "../types";
 import { listTransactions } from "../lib/transactions";
 
 interface Props {
-  /** 디스크 작업이 일어났을 때 부모가 증가시키는 카운터 — 변경되면 다시 fetch. */
+  /** Counter the parent increments after a disk operation; refetches when it changes. */
   refreshKey: number;
 }
 
@@ -16,7 +16,7 @@ type LoadState =
   | { kind: "error"; message: string };
 
 function nanosToLocaleString(nanos: number): string {
-  // u128 nanos 가 JS number 정밀도 (53비트) 를 넘기진 않는다 — 2^53 ns ≈ 285년 후.
+  // u128 nanos won't exceed JS number precision (53 bits) for a while: 2^53 ns ≈ 285 years.
   const ms = Math.floor(nanos / 1_000_000);
   return new Date(ms).toLocaleString();
 }
@@ -45,7 +45,7 @@ function resultBadge(result: string | null) {
   if (result === null) {
     return (
       <span className="rounded border border-amber-700 bg-amber-950/40 px-1.5 py-0.5 text-[11px] text-amber-300">
-        진행 중
+        In progress
       </span>
     );
   }
@@ -73,7 +73,7 @@ function resultBadge(result: string | null) {
   if (result === "dropped_without_finalize") {
     return (
       <span className="rounded border border-red-800 bg-red-950/60 px-1.5 py-0.5 text-[11px] text-red-300">
-        ⚠ 미완료
+        ⚠ Incomplete
       </span>
     );
   }
@@ -138,7 +138,7 @@ function LogRow({ log }: { log: TransactionLog }) {
               <span className="text-neutral-500">plan:</span> {log.plan_summary}
             </p>
             <p className="mt-0.5">
-              <span className="text-neutral-500">총 소요:</span>{" "}
+              <span className="text-neutral-500">Total time:</span>{" "}
               {durationMs(log.started_at_unix_nanos, log.ended_at_unix_nanos)}
             </p>
           </div>
@@ -147,7 +147,7 @@ function LogRow({ log }: { log: TransactionLog }) {
               <StepRow key={i} step={step} />
             ))}
             {log.steps.length === 0 && (
-              <li className="py-1 text-xs text-neutral-500">step 없음</li>
+              <li className="py-1 text-xs text-neutral-500">No steps</li>
             )}
           </ul>
         </div>
@@ -184,10 +184,10 @@ export default function TransactionLogPanel({ refreshKey }: Props) {
   return (
     <section className="space-y-3">
       <h2 className="text-sm font-medium uppercase tracking-wide text-neutral-400">
-        작업 이력
+        Operation history
       </h2>
       {state.kind === "loading" && (
-        <p className="text-xs text-neutral-500">불러오는 중...</p>
+        <p className="text-xs text-neutral-500">Loading...</p>
       )}
       {state.kind === "error" && (
         <p className="rounded border border-red-900 bg-red-950/30 p-2 text-xs text-red-300">
@@ -196,7 +196,7 @@ export default function TransactionLogPanel({ refreshKey }: Props) {
       )}
       {state.kind === "ready" && state.logs.length === 0 && (
         <p className="text-xs text-neutral-500">
-          기록된 작업이 없습니다. 첫 destructive 작업이 실행되면 여기에 나타납니다.
+          No operations recorded yet. They will appear here after the first destructive operation runs.
         </p>
       )}
       {state.kind === "ready" && state.logs.length > 0 && (

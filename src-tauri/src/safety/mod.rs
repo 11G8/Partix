@@ -66,7 +66,7 @@ pub fn require_offline_system_move() -> Result<()> {
     require_v2_destructive()?;
     if !offline_system_move_enabled() {
         return Err(ParqError::ValidationFailed(format!(
-            "오프라인 시스템 이동은 실제 Windows PE에서 {OFFLINE_SYSTEM_MOVE_ENV}=1 이 설정된 경우에만 허용됩니다"
+            "Offline system move is only allowed in real Windows PE with {OFFLINE_SYSTEM_MOVE_ENV}=1 set"
         )));
     }
     Ok(())
@@ -94,13 +94,13 @@ pub fn check_disk_writable(disk: &Disk) -> Result<()> {
     let offline_system_move = offline_system_move_enabled();
     if disk.is_system && !offline_system_move {
         return Err(ParqError::SystemPartitionProtected(format!(
-            "디스크 {} ({}) 은 시스템 디스크입니다 — V1 에서 차단됨",
+            "Disk {} ({}) is the system disk: blocked in V1",
             disk.number, disk.model
         )));
     }
     if disk.is_read_only {
         return Err(ParqError::ValidationFailed(format!(
-            "디스크 {} ({}) 은 읽기 전용 모드입니다",
+            "Disk {} ({}) is in read-only mode",
             disk.number, disk.model
         )));
     }
@@ -111,7 +111,7 @@ pub fn check_disk_writable(disk: &Disk) -> Result<()> {
                 disk_id = %disk.id,
                 bus_type = ?disk.bus_type,
                 is_system = disk.is_system,
-                "Windows PE 오프라인 시스템 이동 게이트 활성화 — 내부/시스템 디스크 가드 우회"
+                "Windows PE offline system move gate enabled: bypassing the internal/system disk guard"
             );
             return Ok(());
         }
@@ -120,13 +120,13 @@ pub fn check_disk_writable(disk: &Disk) -> Result<()> {
                 target: "parq::safety",
                 disk_id = %disk.id,
                 bus_type = ?disk.bus_type,
-                "{DEV_BYPASS_ENV} 활성화 — bus-type 가드 우회 (시스템/읽기전용 가드는 유지)"
+                "{DEV_BYPASS_ENV} enabled: bypassing the bus-type guard (system/read-only guards still apply)"
             );
             return Ok(());
         }
         return Err(ParqError::ValidationFailed(format!(
-            "디스크 {} ({}) 은 외장 미디어가 아닙니다 — V1 은 USB/SD/MMC/IEEE1394 또는 \
-             제거 가능 디스크만 지원합니다 (BusType={:?})",
+            "Disk {} ({}) is not external media. V1 only supports USB/SD/MMC/IEEE1394 or \
+             removable disks (BusType={:?})",
             disk.number, disk.model, disk.bus_type
         )));
     }
@@ -142,13 +142,13 @@ pub fn check_partition_metadata_writable(disk: &Disk, partition: &Partition) -> 
     check_disk_writable(disk)?;
     if partition.is_boot {
         return Err(ParqError::SystemPartitionProtected(format!(
-            "파티션 {} 은 부팅 파티션입니다",
+            "Partition {} is the boot partition",
             partition.id
         )));
     }
     if partition.is_system {
         return Err(ParqError::SystemPartitionProtected(format!(
-            "파티션 {} 은 시스템 플래그가 설정되어 있습니다",
+            "Partition {} has the system flag set",
             partition.id
         )));
     }
@@ -160,13 +160,13 @@ fn check_bitlocker_writable(partition: &Partition) -> Result<()> {
         BitLockerStatus::NotEncrypted => {}
         BitLockerStatus::Encrypted => {
             return Err(ParqError::ValidationFailed(format!(
-            "파티션 {} 은 BitLocker 암호화 상태입니다 — 보호를 완전히 해제한 뒤 다시 시도하세요",
+            "Partition {} is BitLocker encrypted. Fully turn off protection and try again",
             partition.id
         )))
         }
         BitLockerStatus::Unknown => {
             return Err(ParqError::ValidationFailed(format!(
-                "파티션 {} 의 BitLocker 상태를 확인할 수 없어 안전을 위해 쓰기를 차단했습니다",
+                "Could not determine the BitLocker status of partition {}, so writes are blocked for safety",
                 partition.id
             )))
         }
@@ -186,7 +186,7 @@ pub fn check_partition_resize_writable(disk: &Disk, partition: &Partition) -> Re
     }
     if disk.is_read_only {
         return Err(ParqError::ValidationFailed(format!(
-            "시스템 디스크 {} ({}) 은 읽기 전용 모드입니다",
+            "System disk {} ({}) is in read-only mode",
             disk.number, disk.model
         )));
     }
@@ -196,7 +196,7 @@ pub fn check_partition_resize_writable(disk: &Disk, partition: &Partition) -> Re
         || partition.file_system != FileSystemKind::Ntfs
     {
         return Err(ParqError::SystemPartitionProtected(format!(
-            "시스템 디스크에서는 현재 부팅 중인 NTFS 볼륨만 온라인 리사이즈할 수 있습니다: {}",
+            "On the system disk only the currently booted NTFS volume can be resized online: {}",
             partition.id
         )));
     }
@@ -213,7 +213,7 @@ pub fn check_partition_destructive(disk: &Disk, partition: &Partition) -> Result
     check_partition_metadata_writable(disk, partition)?;
     if partition.is_in_use {
         return Err(ParqError::ValidationFailed(format!(
-            "파티션 {} 은 현재 마운트되어 사용 중입니다 — 마운트 해제 후 다시 시도하세요",
+            "Partition {} is currently mounted and in use. Dismount it and try again",
             partition.id
         )));
     }
@@ -225,7 +225,7 @@ pub fn check_partition_offline_system_move(disk: &Disk, partition: &Partition) -
     check_partition_offline_system_move_lockable(disk, partition)?;
     if partition.is_in_use {
         return Err(ParqError::ValidationFailed(format!(
-            "오프라인 이동 대상 {} 이 마운트되어 있습니다 — drive letter/access path를 제거하세요",
+            "Offline move target {} is mounted. Remove its drive letter/access path",
             partition.id
         )));
     }
@@ -240,13 +240,13 @@ pub fn check_partition_offline_system_move_lockable(
     require_offline_system_move()?;
     if disk.partition_style != crate::disk::PartitionStyle::Gpt {
         return Err(ParqError::ValidationFailed(
-            "오프라인 Windows 파티션 이동은 GPT 디스크만 지원합니다".into(),
+            "Offline Windows partition move only supports GPT disks".into(),
         ));
     }
     check_disk_writable(disk)?;
     if partition.is_boot || partition.is_system {
         return Err(ParqError::SystemPartitionProtected(format!(
-            "현재 WinPE 부팅/시스템 파티션은 이동할 수 없습니다: {}",
+            "The current WinPE boot/system partition cannot be moved: {}",
             partition.id
         )));
     }
@@ -255,7 +255,7 @@ pub fn check_partition_offline_system_move_lockable(
         FileSystemKind::Ntfs | FileSystemKind::Unknown
     ) {
         return Err(ParqError::ValidationFailed(
-            "오프라인 Windows 이동 대상은 NTFS여야 합니다".into(),
+            "The offline Windows move target must be NTFS".into(),
         ));
     }
     check_bitlocker_writable(partition)
@@ -280,11 +280,11 @@ pub fn require_v2_destructive() -> Result<()> {
     if !v2_enabled() {
         warn!(
             target: "parq::safety",
-            "V2 destructive 요청이 거부됨 — {V2_DESTRUCTIVE_ENV} 미설정 (알파 게이트)"
+            "V2 destructive request rejected: {V2_DESTRUCTIVE_ENV} not set (alpha gate)"
         );
         return Err(ParqError::ValidationFailed(format!(
-            "V2 destructive 기능이 비활성화되어 있습니다 — 활성화하려면 {V2_DESTRUCTIVE_ENV}=1 \
-             환경변수가 필요합니다 (알파 게이트)"
+            "V2 destructive features are disabled. Set the {V2_DESTRUCTIVE_ENV}=1 \
+             environment variable to enable them (alpha gate)"
         )));
     }
     Ok(())
@@ -335,7 +335,7 @@ mod tests {
         for bus in [BusType::Usb, BusType::Sd, BusType::Mmc, BusType::Ieee1394] {
             assert!(
                 is_external_media(&make_disk(bus)),
-                "{bus:?} 는 외장이어야 함"
+                "{bus:?} should be external"
             );
         }
     }
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn external_media_internal_buses_fail() {
         for bus in [BusType::Sata, BusType::Nvme, BusType::Scsi] {
-            assert!(!is_external_media(&make_disk(bus)), "{bus:?} 는 외장 아님");
+            assert!(!is_external_media(&make_disk(bus)), "{bus:?} is not external");
         }
     }
 
@@ -376,7 +376,7 @@ mod tests {
         disk.is_read_only = true;
         let err = check_disk_writable(&disk).unwrap_err();
         assert!(matches!(err, ParqError::ValidationFailed(_)));
-        assert!(err.to_string().contains("읽기 전용"));
+        assert!(err.to_string().contains("read-only"));
     }
 
     #[test]
@@ -386,7 +386,7 @@ mod tests {
         let disk = make_disk(BusType::Nvme);
         let err = check_disk_writable(&disk).unwrap_err();
         assert!(matches!(err, ParqError::ValidationFailed(_)));
-        assert!(err.to_string().contains("외장 미디어가 아닙니다"));
+        assert!(err.to_string().contains("not external media"));
     }
 
     #[test]
@@ -403,10 +403,10 @@ mod tests {
 
         std::env::remove_var(DEV_BYPASS_ENV);
 
-        assert!(allowed.is_ok(), "bypass 활성 시 NVMe 통과해야 함");
+        assert!(allowed.is_ok(), "NVMe should pass when bypass is enabled");
         assert!(
             matches!(denied, Err(ParqError::SystemPartitionProtected(_))),
-            "bypass 활성이어도 시스템 디스크는 거부되어야 함"
+            "the system disk must be rejected even with bypass enabled"
         );
     }
 
@@ -455,7 +455,7 @@ mod tests {
         p.is_in_use = true;
         let err = check_partition_destructive(&disk, &p).unwrap_err();
         assert!(matches!(err, ParqError::ValidationFailed(_)));
-        assert!(err.to_string().contains("마운트"));
+        assert!(err.to_string().contains("mount"));
     }
 
     #[test]
@@ -518,7 +518,7 @@ mod tests {
         p.is_in_use = false;
         let err = check_partition_destructive(&disk, &p).unwrap_err();
         assert!(matches!(err, ParqError::ValidationFailed(_)));
-        assert!(err.to_string().contains("외장 미디어가 아닙니다"));
+        assert!(err.to_string().contains("not external media"));
     }
 
     #[test]
@@ -536,7 +536,7 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap();
         for val in ["1", "true", "TRUE", "True"] {
             std::env::set_var(V2_DESTRUCTIVE_ENV, val);
-            assert!(v2_enabled(), "{val:?} 는 게이트를 켜야 함");
+            assert!(v2_enabled(), "{val:?} should enable the gate");
             assert!(require_v2_destructive().is_ok());
         }
         std::env::remove_var(V2_DESTRUCTIVE_ENV);
@@ -547,7 +547,7 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap();
         for val in ["0", "false", "yes", "", "2"] {
             std::env::set_var(V2_DESTRUCTIVE_ENV, val);
-            assert!(!v2_enabled(), "{val:?} 는 게이트를 켜면 안 됨");
+            assert!(!v2_enabled(), "{val:?} must not enable the gate");
         }
         std::env::remove_var(V2_DESTRUCTIVE_ENV);
     }

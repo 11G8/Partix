@@ -180,10 +180,10 @@ pub fn plan_move(
 ) -> Result<MovePlan> {
     safety::require_v2_destructive()?;
     if length_sectors == 0 {
-        return Err(ParqError::ValidationFailed("이동 길이가 0".into()));
+        return Err(ParqError::ValidationFailed("Move length is 0".into()));
     }
     if src_lba == dst_lba {
-        return Err(ParqError::ValidationFailed("src 와 dst 가 동일".into()));
+        return Err(ParqError::ValidationFailed("src and dst are the same".into()));
     }
     Ok(MovePlan {
         disk_number,
@@ -230,7 +230,7 @@ where
     let geo = disk.geometry();
     let sector = geo.logical_sector_bytes as u64;
     if sector == 0 {
-        return Err(ParqError::Platform("논리 섹터 크기 0".into()));
+        return Err(ParqError::Platform("Logical sector size is 0".into()));
     }
     let base_chunk_sectors = (CHUNK_BYTES / sector).max(1);
     let chunk_sectors = choose_chunk_sectors(plan, base_chunk_sectors);
@@ -243,7 +243,7 @@ where
         .saturating_add(plan.length_sectors);
     if max_end > geo.sector_count() {
         return Err(ParqError::ValidationFailed(format!(
-            "이동 범위가 디스크를 초과: end={max_end} > sector_count={}",
+            "Move range exceeds the disk: end={max_end} > sector_count={}",
             geo.sector_count()
         )));
     }
@@ -254,7 +254,7 @@ where
             // 재개: plan 이 일치해야 한다(다른 이동의 checkpoint 오용 방지).
             if existing.log_format_version != 2 || existing.plan != *plan {
                 return Err(ParqError::ValidationFailed(
-                    "checkpoint 의 plan 이 요청과 불일치 — 다른 이동의 로그일 수 있음".into(),
+                    "Checkpoint plan does not match the request; it may belong to a different move".into(),
                 ));
             }
             if existing.chunk_sectors != chunk_sectors
@@ -262,10 +262,10 @@ where
                 || existing.chunks_done > existing.chunks_total
             {
                 return Err(ParqError::ValidationFailed(
-                    "checkpoint 의 청크 기하가 현재 이동 계획과 불일치".into(),
+                    "Checkpoint chunk geometry does not match the current move plan".into(),
                 ));
             }
-            warn!(target: "parq::move", chunks_done = existing.chunks_done, "checkpoint 에서 이동 재개");
+            warn!(target: "parq::move", chunks_done = existing.chunks_done, "Resuming move from checkpoint");
             (existing, true)
         }
         None => (
@@ -355,7 +355,7 @@ where
     let src_sha = cp
         .src_sha256
         .clone()
-        .ok_or_else(|| ParqError::Transaction("checkpoint 에 src_sha256 없음".into()))?;
+        .ok_or_else(|| ParqError::Transaction("Checkpoint has no src_sha256".into()))?;
     let dst_sha = hash_region(
         &disk,
         plan.dst_lba,
@@ -373,7 +373,7 @@ where
 
     cp.phase = "verified".into();
     write_checkpoint(checkpoint_path, &cp)?;
-    info!(target: "parq::move", sha256 = %dst_sha, chunks = cp.chunks_total, "이동 + 라운드트립 검증 완료");
+    info!(target: "parq::move", sha256 = %dst_sha, chunks = cp.chunks_total, "Move + round-trip verification complete");
 
     Ok(MoveOutcome {
         sha256: dst_sha,
@@ -464,7 +464,7 @@ pub fn patch_ntfs_boot_metadata_offline(
     let sector = u64::from(raw_disk.geometry().logical_sector_bytes);
     drop(raw_disk);
     if sector == 0 {
-        return Err(ParqError::Platform("논리 섹터 크기 0".into()));
+        return Err(ParqError::Platform("Logical sector size is 0".into()));
     }
     let plan = MovePlan {
         disk_number,
@@ -474,7 +474,7 @@ pub fn patch_ntfs_boot_metadata_offline(
         direction: decide_direction(old_start_lba, new_start_lba, length_sectors),
     };
     let mut checkpoint = load_checkpoint(checkpoint_path)?
-        .ok_or_else(|| ParqError::Transaction("NTFS 복구 checkpoint가 없습니다".into()))?;
+        .ok_or_else(|| ParqError::Transaction("No NTFS recovery checkpoint found".into()))?;
     validate_boot_patch_checkpoint(&checkpoint, &plan, sector)?;
 
     let disks = disk::enumerate()?;
@@ -491,7 +491,7 @@ pub fn patch_ntfs_boot_metadata_offline(
         })
         .ok_or_else(|| {
             ParqError::ValidationFailed(
-                "새 시작 LBA와 길이에 정확히 일치하는 파티션이 없습니다".into(),
+                "No partition exactly matches the new start LBA and length".into(),
             )
         })?;
     safety::check_partition_offline_system_move_lockable(layout, partition)?;
@@ -499,16 +499,16 @@ pub fn patch_ntfs_boot_metadata_offline(
     let extent = crate::raw_io::volume::query_volume_extent(source_drive_letter)?;
     let expected_offset = new_start_lba
         .checked_mul(sector)
-        .ok_or_else(|| ParqError::ValidationFailed("새 볼륨 byte offset overflow".into()))?;
+        .ok_or_else(|| ParqError::ValidationFailed("New volume byte offset overflow".into()))?;
     let expected_length = length_sectors
         .checked_mul(sector)
-        .ok_or_else(|| ParqError::ValidationFailed("새 볼륨 byte length overflow".into()))?;
+        .ok_or_else(|| ParqError::ValidationFailed("New volume byte length overflow".into()))?;
     if extent.disk_number != disk_number
         || extent.starting_offset_bytes != expected_offset
         || extent.extent_length_bytes != expected_length
     {
         return Err(ParqError::ValidationFailed(format!(
-            "NTFS 복구 볼륨 extent가 이동 결과와 다릅니다: disk={}, offset={}, length={}",
+            "NTFS recovery volume extent differs from the move result: disk={}, offset={}, length={}",
             extent.disk_number, extent.starting_offset_bytes, extent.extent_length_bytes
         )));
     }
@@ -532,7 +532,7 @@ fn validate_boot_patch_checkpoint(
 ) -> Result<()> {
     if sector == 0 {
         return Err(ParqError::ValidationFailed(
-            "checkpoint 검증의 논리 섹터 크기가 0입니다".into(),
+            "Logical sector size for checkpoint verification is 0".into(),
         ));
     }
     let base_chunk_sectors = (CHUNK_BYTES / sector).max(1);
@@ -553,7 +553,7 @@ fn validate_boot_patch_checkpoint(
         || !matches!(checkpoint.phase.as_str(), "done" | "done_boot_metadata")
     {
         return Err(ParqError::ValidationFailed(
-            "NTFS 복구 checkpoint가 완료된 이동 계획과 정확히 일치하지 않습니다".into(),
+            "NTFS recovery checkpoint does not exactly match the completed move plan".into(),
         ));
     }
     Ok(())
@@ -599,12 +599,12 @@ where
     let disk = open_writable(disk_number)?; // 알파 게이트 + 디스크 가드
     let sector = disk.geometry().logical_sector_bytes as u64;
     if sector == 0 {
-        return Err(ParqError::Platform("논리 섹터 크기 0".into()));
+        return Err(ParqError::Platform("Logical sector size is 0".into()));
     }
     let minimum_start = minimum_partition_start_lba(sector);
     if new_start_lba < minimum_start {
         return Err(ParqError::ValidationFailed(format!(
-            "새 시작 LBA {new_start_lba} 는 디스크 예약 영역과 겹칩니다 — 최소 LBA {minimum_start} (1 MiB) 필요"
+            "New start LBA {new_start_lba} overlaps the disk reserved area; minimum LBA {minimum_start} (1 MiB) required"
         )));
     }
 
@@ -619,7 +619,7 @@ where
         disk::PartitionStyle::Mbr | disk::PartitionStyle::Gpt
     ) {
         return Err(ParqError::ValidationFailed(
-            "MBR 또는 GPT 파티션 테이블만 이동할 수 있습니다".into(),
+            "Only MBR or GPT partition tables can be moved".into(),
         ));
     }
 
@@ -640,7 +640,7 @@ where
         .iter()
         .find(|p| p.offset_bytes / sector == src_start_lba)
         .ok_or_else(|| {
-            ParqError::ValidationFailed(format!("시작 LBA {src_start_lba} 인 파티션이 없습니다"))
+            ParqError::ValidationFailed(format!("No partition starts at LBA {src_start_lba}"))
         })?;
 
     let start_state = match layout.partition_style {
@@ -656,13 +656,13 @@ where
         partition_table::StartState::Old => {}
         partition_table::StartState::New => {
             return Err(ParqError::ValidationFailed(
-                "파티션 엔트리가 이미 새 시작 위치를 가리킵니다 — 복구 checkpoint 없이 이동할 수 없습니다"
+                "The partition entry already points to the new start position; cannot move without a recovery checkpoint"
                     .into(),
             ))
         }
         partition_table::StartState::Both | partition_table::StartState::Missing => {
             return Err(ParqError::ValidationFailed(
-                "대상 파티션 엔트리를 old 위치에서 유일하게 확인할 수 없습니다"
+                "Cannot uniquely identify the target partition entry at the old position"
                     .into(),
             ))
         }
@@ -677,7 +677,7 @@ where
 
     let length_sectors = src_part.size_bytes / sector;
     if length_sectors == 0 {
-        return Err(ParqError::ValidationFailed("파티션 길이가 0".into()));
+        return Err(ParqError::ValidationFailed("Partition length is 0".into()));
     }
     if mode == MoveMode::OfflineSystem {
         ntfs_boot::validate_move_source(&disk, src_start_lba, new_start_lba, length_sectors)?;
@@ -693,7 +693,7 @@ where
         let p_end = p_start + p.size_bytes / sector;
         if new_start_lba < p_end && p_start < dst_end {
             return Err(ParqError::ValidationFailed(format!(
-                "대상 영역이 파티션 {}({p_start}..{p_end}) 과 겹칩니다 — free 영역으로만 이동 가능",
+                "Target range overlaps partition {} ({p_start}..{p_end}); can only move into free space",
                 p.id
             )));
         }
@@ -710,15 +710,15 @@ where
     let adjacent_after = hash_others(&disk, layout, src_start_lba, sector)?;
     if adjacent_before != adjacent_after {
         return Err(ParqError::ValidationFailed(
-            "인접 파티션이 변경되었습니다! 파티션 테이블을 갱신하지 않았고 원본은 src 에 \
-             보존되어 있습니다 (charter §3-6)."
+            "An adjacent partition changed! The partition table was not updated and the original \
+             is preserved at src (charter §3-6)."
                 .into(),
         ));
     }
 
     // 데이터/무결성/인접 검증 모두 통과 → 파티션 테이블 갱신.
     let mut checkpoint = load_checkpoint(checkpoint_path)?
-        .ok_or_else(|| ParqError::Transaction("이동 checkpoint 가 없습니다".into()))?;
+        .ok_or_else(|| ParqError::Transaction("No move checkpoint found".into()))?;
     checkpoint.phase = match layout.partition_style {
         disk::PartitionStyle::Gpt => "table_update_backup",
         _ => "table_update",
@@ -766,7 +766,7 @@ where
         partition = %src_part.id,
         src_start_lba,
         new_start_lba,
-        "파티션 이동 완료 (데이터 + 테이블 갱신)"
+        "Partition move complete (data + table updated)"
     );
     Ok(MovePartitionOutcome {
         data,
@@ -828,7 +828,7 @@ fn recover_after_table_write(
     if layout.partition_style == disk::PartitionStyle::Gpt {
         if start_state == partition_table::StartState::Missing {
             return Err(ParqError::ValidationFailed(
-                "GPT 이동 복구 중 old/new 시작 엔트리를 찾을 수 없습니다".into(),
+                "Could not find the old/new start entry while recovering a GPT move".into(),
             ));
         }
         partition_table::update_partition_start_gpt_with_hook(
@@ -854,7 +854,7 @@ fn recover_after_table_write(
         partition_table::StartState::Old => Ok(None),
         partition_table::StartState::Both | partition_table::StartState::Missing => {
             Err(ParqError::ValidationFailed(
-                "MBR 이동 복구 중 old/new 시작 엔트리 상태가 모호합니다".into(),
+                "Old/new start entry state is ambiguous while recovering an MBR move".into(),
             ))
         }
         partition_table::StartState::New => finish_table_write_recovery(
@@ -891,29 +891,29 @@ fn finish_completed_checkpoint_without_rehash(
         .plan
         .length_sectors
         .checked_mul(sector)
-        .ok_or_else(|| ParqError::ValidationFailed("완료 checkpoint 길이 overflow".into()))?;
+        .ok_or_else(|| ParqError::ValidationFailed("Completed checkpoint length overflow".into()))?;
     let partition = layout
         .partitions
         .iter()
         .find(|partition| partition.offset_bytes / sector == new_start_lba)
         .ok_or_else(|| {
-            ParqError::ValidationFailed("완료 checkpoint의 새 파티션을 찾지 못했습니다".into())
+            ParqError::ValidationFailed("Could not find the new partition from the completed checkpoint".into())
         })?;
     if partition.size_bytes != expected_length {
         return Err(ParqError::ValidationFailed(format!(
-            "완료 checkpoint의 파티션 길이가 현재 GPT와 다릅니다: checkpoint={expected_length}, current={}",
+            "Completed checkpoint partition length differs from the current GPT: checkpoint={expected_length}, current={}",
             partition.size_bytes
         )));
     }
     let sha256 = checkpoint
         .src_sha256
         .clone()
-        .ok_or_else(|| ParqError::Transaction("완료 checkpoint에 src_sha256이 없습니다".into()))?;
+        .ok_or_else(|| ParqError::Transaction("Completed checkpoint has no src_sha256".into()))?;
     info!(
         target: "parq::move",
         src_start_lba,
         new_start_lba,
-        "완료 checkpoint와 새 GPT 위치 확인 — 데이터 재해시 생략"
+        "Completed checkpoint and new GPT position confirmed; skipping data rehash"
     );
     Ok(MovePartitionOutcome {
         data: MoveOutcome {
@@ -943,7 +943,7 @@ fn finish_table_write_recovery(
     let expected = checkpoint
         .src_sha256
         .clone()
-        .ok_or_else(|| ParqError::Transaction("checkpoint 에 src_sha256 없음".into()))?;
+        .ok_or_else(|| ParqError::Transaction("Checkpoint has no src_sha256".into()))?;
     let actual = hash_region(
         disk,
         new_start_lba,
@@ -953,7 +953,7 @@ fn finish_table_write_recovery(
     )?;
     if actual != expected {
         return Err(ParqError::ValidationFailed(format!(
-            "파티션 테이블 갱신 후 복구 해시 불일치: expected={expected}, actual={actual}"
+            "Recovery hash mismatch after partition table update: expected={expected}, actual={actual}"
         )));
     }
     disk.update_properties()?;
@@ -972,7 +972,7 @@ fn finish_table_write_recovery(
         target: "parq::move",
         src_start_lba,
         new_start_lba,
-        "파티션 테이블 write 이후 checkpoint 복구 완료"
+        "Checkpoint recovery after partition table write complete"
     );
     Ok(MovePartitionOutcome {
         data: MoveOutcome {
@@ -1074,30 +1074,30 @@ fn load_checkpoint(path: &Path) -> Result<Option<Checkpoint>> {
     match fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s)
             .map(Some)
-            .map_err(|e| ParqError::Transaction(format!("checkpoint 파싱 실패: {e}"))),
+            .map_err(|e| ParqError::Transaction(format!("Failed to parse checkpoint: {e}"))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(ParqError::Transaction(format!("checkpoint 읽기 실패: {e}"))),
+        Err(e) => Err(ParqError::Transaction(format!("Failed to read checkpoint: {e}"))),
     }
 }
 
 /// tmp → rename → fsync 원자적 교체 (transaction/mod.rs 패턴).
 fn write_checkpoint(path: &Path, cp: &Checkpoint) -> Result<()> {
     let json = serde_json::to_vec_pretty(cp)
-        .map_err(|e| ParqError::Transaction(format!("checkpoint 직렬화 실패: {e}")))?;
+        .map_err(|e| ParqError::Transaction(format!("Failed to serialize checkpoint: {e}")))?;
     let tmp = path.with_extension("json.tmp");
     let mut f = OpenOptions::new()
         .create(true)
         .truncate(true)
         .write(true)
         .open(&tmp)
-        .map_err(|e| ParqError::Transaction(format!("checkpoint tmp 생성 실패: {e}")))?;
+        .map_err(|e| ParqError::Transaction(format!("Failed to create checkpoint tmp file: {e}")))?;
     f.write_all(&json)
-        .map_err(|e| ParqError::Transaction(format!("checkpoint 쓰기 실패: {e}")))?;
+        .map_err(|e| ParqError::Transaction(format!("Failed to write checkpoint: {e}")))?;
     f.sync_all()
-        .map_err(|e| ParqError::Transaction(format!("checkpoint fsync 실패: {e}")))?;
+        .map_err(|e| ParqError::Transaction(format!("Checkpoint fsync failed: {e}")))?;
     drop(f);
     fs::rename(&tmp, path)
-        .map_err(|e| ParqError::Transaction(format!("checkpoint rename 실패: {e}")))?;
+        .map_err(|e| ParqError::Transaction(format!("Checkpoint rename failed: {e}")))?;
     Ok(())
 }
 
@@ -1306,11 +1306,11 @@ mod tests {
             for i in 0..total {
                 let (off, n) = chunk_at(i, total, len, chunk, dir);
                 for s in off..off + n {
-                    assert!(!covered[s as usize], "중복 커버 {s}");
+                    assert!(!covered[s as usize], "sector covered twice {s}");
                     covered[s as usize] = true;
                 }
             }
-            assert!(covered.iter().all(|&c| c), "미커버 섹터 존재 ({dir:?})");
+            assert!(covered.iter().all(|&c| c), "uncovered sectors remain ({dir:?})");
         }
     }
 

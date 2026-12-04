@@ -1,6 +1,6 @@
-// 파괴적 (write) 작업의 IPC 래퍼.
-// 백엔드 commands::write::* 와 1:1 매칭. plan/execute 분리는 안전 모델의 핵심 —
-// frontend 에서 plan 받아 사용자 확인을 받은 다음에만 execute_*_dangerous 호출한다.
+// IPC wrappers for destructive (write) operations.
+// Maps 1:1 to backend commands::write::*. The plan/execute split is the core of the safety model:
+// the frontend gets a plan, asks the user to confirm it, and only then calls execute_*_dangerous.
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
@@ -104,9 +104,9 @@ export async function executeResizePartition(
   await invoke("execute_resize_partition_dangerous", { plan });
 }
 
-// ===== V2 파티션 이동 (알파 게이트 뒤) =====
+// ===== V2 partition move (behind the alpha gate) =====
 
-/** V2 destructive 알파 게이트가 켜져 있는지. UI 가 이동 컨트롤 노출 여부를 결정. */
+/** Whether the V2 destructive alpha gate is on. The UI uses it to decide whether to show move controls. */
 export async function v2DestructiveEnabled(): Promise<boolean> {
   return invoke<boolean>("v2_destructive_enabled");
 }

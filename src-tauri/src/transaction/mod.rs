@@ -155,7 +155,7 @@ impl Transaction {
     /// 단순 직렬화 + atomic 교체 (tmp → rename) + fsync.
     fn write_to_disk(&self) -> Result<()> {
         let json = serde_json::to_vec_pretty(&self.log)
-            .map_err(|e| ParqError::Transaction(format!("로그 직렬화 실패: {e}")))?;
+            .map_err(|e| ParqError::Transaction(format!("Failed to serialize log: {e}")))?;
         let tmp = self.log_path.with_extension("json.tmp");
         let mut f = OpenOptions::new()
             .create(true)
@@ -163,16 +163,16 @@ impl Transaction {
             .write(true)
             .open(&tmp)
             .map_err(|e| {
-                ParqError::Transaction(format!("로그 임시 파일 생성 실패 ({}): {e}", tmp.display()))
+                ParqError::Transaction(format!("Failed to create temporary log file ({}): {e}", tmp.display()))
             })?;
         f.write_all(&json)
-            .map_err(|e| ParqError::Transaction(format!("로그 쓰기 실패: {e}")))?;
+            .map_err(|e| ParqError::Transaction(format!("Failed to write log: {e}")))?;
         f.sync_all()
-            .map_err(|e| ParqError::Transaction(format!("로그 fsync 실패: {e}")))?;
+            .map_err(|e| ParqError::Transaction(format!("Log fsync failed: {e}")))?;
         drop(f);
         fs::rename(&tmp, &self.log_path).map_err(|e| {
             ParqError::Transaction(format!(
-                "로그 rename 실패 ({} → {}): {e}",
+                "Log rename failed ({} → {}): {e}",
                 tmp.display(),
                 self.log_path.display()
             ))
@@ -192,13 +192,13 @@ impl Drop for Transaction {
                     target: "parq::transaction",
                     id = %self.log.id,
                     error = %e,
-                    "drop 시 로그 마감 실패"
+                    "Failed to finalize log on drop"
                 );
             } else {
                 warn!(
                     target: "parq::transaction",
                     id = %self.log.id,
-                    "commit/fail 없이 drop 됨 — 로그를 dropped_without_finalize 로 마감"
+                    "Dropped without commit/fail: finalizing log as dropped_without_finalize"
                 );
             }
         }
@@ -218,7 +218,7 @@ pub fn list_logs() -> Result<Vec<TransactionLog>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(logs),
         Err(e) => {
             return Err(ParqError::Transaction(format!(
-                "트랜잭션 디렉토리 읽기 실패 ({}): {e}",
+                "Failed to read transaction directory ({}): {e}",
                 dir.display()
             )))
         }
@@ -238,7 +238,7 @@ pub fn list_logs() -> Result<Vec<TransactionLog>> {
                     target: "parq::transaction",
                     path = %path.display(),
                     error = %e,
-                    "트랜잭션 로그 파싱 실패 — 스킵"
+                    "Failed to parse transaction log, skipping"
                 );
             }
         }
@@ -252,7 +252,7 @@ pub fn list_logs() -> Result<Vec<TransactionLog>> {
 pub fn begin(params: BeginParams<'_>) -> Result<Transaction> {
     let dir = transactions_dir()?;
     fs::create_dir_all(&dir).map_err(|e| {
-        ParqError::Transaction(format!("디렉토리 생성 실패 ({}): {e}", dir.display()))
+        ParqError::Transaction(format!("Failed to create directory ({}): {e}", dir.display()))
     })?;
 
     let id = new_txn_id();
@@ -292,14 +292,14 @@ fn transactions_dir() -> Result<PathBuf> {
     #[cfg(windows)]
     {
         let local = std::env::var("LOCALAPPDATA").map_err(|_| {
-            ParqError::Transaction("LOCALAPPDATA 환경변수가 설정되어 있지 않습니다".into())
+            ParqError::Transaction("The LOCALAPPDATA environment variable is not set".into())
         })?;
         Ok(PathBuf::from(local).join("Parq").join("transactions"))
     }
     #[cfg(not(windows))]
     {
         let home = std::env::var("HOME")
-            .map_err(|_| ParqError::Transaction("HOME 환경변수가 없습니다".into()))?;
+            .map_err(|_| ParqError::Transaction("The HOME environment variable is not set".into()))?;
         Ok(PathBuf::from(home).join(".parq").join("transactions"))
     }
 }
@@ -374,7 +374,7 @@ mod tests {
 
         let txn = begin(sample_params()).expect("begin");
         let log_path = txn.log_path().to_path_buf();
-        assert!(log_path.exists(), "로그 파일이 즉시 존재해야 함");
+        assert!(log_path.exists(), "log file should exist immediately");
 
         let log = read_log(&log_path);
         assert_eq!(log.operation, "create_partition");
@@ -415,7 +415,7 @@ mod tests {
         let log_path = txn.log_path().to_path_buf();
 
         let result: Result<()> = txn.run_step("explodes", || {
-            Err(ParqError::ValidationFailed("의도적 실패".into()))
+            Err(ParqError::ValidationFailed("intentional failure".into()))
         });
         assert!(result.is_err());
 
@@ -426,9 +426,9 @@ mod tests {
             .detail
             .as_ref()
             .expect("detail")
-            .contains("의도적 실패"));
+            .contains("intentional failure"));
 
-        txn.fail("의도적 실패").expect("fail");
+        txn.fail("intentional failure").expect("fail");
     }
 
     #[test]
@@ -452,12 +452,12 @@ mod tests {
         let txn = begin(sample_params()).expect("begin");
         let log_path = txn.log_path().to_path_buf();
 
-        txn.fail("디스크가 사라짐").expect("fail");
+        txn.fail("disk disappeared").expect("fail");
 
         let log = read_log(&log_path);
         let result = log.result.expect("result");
         assert!(result.starts_with("failed: "));
-        assert!(result.contains("디스크가 사라짐"));
+        assert!(result.contains("disk disappeared"));
         assert!(log.ended_at_unix_nanos.is_some());
     }
 
@@ -523,7 +523,7 @@ mod tests {
         fs::write(dir.path.join("garbage.json"), "{not valid json").expect("write garbage");
 
         let logs = list_logs().expect("ok");
-        assert_eq!(logs.len(), 1, "정상 로그만 반환되어야 함");
+        assert_eq!(logs.len(), 1, "only valid logs should be returned");
     }
 
     #[test]
@@ -531,7 +531,7 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for _ in 0..1000 {
             let id = new_txn_id();
-            assert!(ids.insert(id), "id 중복 발생");
+            assert!(ids.insert(id), "duplicate id");
         }
     }
 }

@@ -53,18 +53,18 @@ impl WritableDisk {
     pub fn write_sectors(&self, lba: u64, data: &[u8]) -> Result<()> {
         let sector = self.geometry.logical_sector_bytes as usize;
         if sector == 0 {
-            return Err(ParqError::Platform("논리 섹터 크기 0".into()));
+            return Err(ParqError::Platform("Logical sector size is 0".into()));
         }
         if data.is_empty() || data.len() % sector != 0 {
             return Err(ParqError::ValidationFailed(format!(
-                "write 길이({})가 섹터({sector}) 배수가 아님",
+                "Write length ({}) is not a multiple of the sector size ({sector})",
                 data.len()
             )));
         }
         let count = (data.len() / sector) as u64;
         if lba.saturating_add(count) > self.geometry.sector_count() {
             return Err(ParqError::ValidationFailed(format!(
-                "write 범위 초과: lba={lba} count={count} > sector_count={}",
+                "Write out of range: lba={lba} count={count} > sector_count={}",
                 self.geometry.sector_count()
             )));
         }
@@ -88,7 +88,7 @@ impl WritableDisk {
                 .map_err(|e| map_win_err("WriteFile", &e))?;
             if written == 0 {
                 return Err(ParqError::Platform(format!(
-                    "0 바이트 write (lba={lba}, done={done}, total={total})"
+                    "Zero-byte write (lba={lba}, done={done}, total={total})"
                 )));
             }
             done += written as usize;
@@ -104,18 +104,18 @@ impl WritableDisk {
     pub fn read_sectors(&self, lba: u64, out: &mut [u8]) -> Result<()> {
         let sector = self.geometry.logical_sector_bytes as usize;
         if sector == 0 {
-            return Err(ParqError::Platform("논리 섹터 크기 0".into()));
+            return Err(ParqError::Platform("Logical sector size is 0".into()));
         }
         if out.is_empty() || out.len() % sector != 0 {
             return Err(ParqError::ValidationFailed(format!(
-                "read 길이({})가 섹터({sector}) 배수가 아님",
+                "Read length ({}) is not a multiple of the sector size ({sector})",
                 out.len()
             )));
         }
         let count = (out.len() / sector) as u64;
         if lba.saturating_add(count) > self.geometry.sector_count() {
             return Err(ParqError::ValidationFailed(format!(
-                "read 범위 초과: lba={lba} count={count} > sector_count={}",
+                "Read out of range: lba={lba} count={count} > sector_count={}",
                 self.geometry.sector_count()
             )));
         }
@@ -136,7 +136,7 @@ impl WritableDisk {
                 .map_err(|e| map_win_err("ReadFile", &e))?;
             if read == 0 {
                 return Err(ParqError::Platform(format!(
-                    "0 바이트 read (lba={lba}, done={done}, total={total})"
+                    "Zero-byte read (lba={lba}, done={done}, total={total})"
                 )));
             }
             done += read as usize;
@@ -199,7 +199,7 @@ pub fn open_writable(number: u32) -> Result<WritableDisk> {
         target: "parq::raw_io",
         number,
         model = %target.model,
-        "raw WRITABLE 핸들 open — 파괴적 경로 (알파 게이트 + 디스크 가드 통과)"
+        "Opening raw WRITABLE handle: destructive path (alpha gate + disk guard passed)"
     );
 
     let path = format!(r"\\.\PhysicalDrive{number}");
@@ -229,7 +229,7 @@ pub fn open_writable(number: u32) -> Result<WritableDisk> {
         target: "parq::raw_io",
         number,
         logical_sector = geometry.logical_sector_bytes,
-        "raw WRITABLE 핸들 open 완료"
+        "Raw WRITABLE handle opened"
     );
     Ok(disk)
 }

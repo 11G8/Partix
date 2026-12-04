@@ -94,19 +94,19 @@ fn load_gpt_copy(disk: &WritableDisk, header_lba: u64) -> Result<GptCopy> {
     disk.read_sectors(header_lba, &mut header)?;
     if &header[..GPT_SIGNATURE.len()] != GPT_SIGNATURE {
         return Err(ParqError::ValidationFailed(format!(
-            "LBA {header_lba} 에 GPT 헤더 시그니처가 없습니다"
+            "No GPT header signature at LBA {header_lba}"
         )));
     }
 
     let header_size = read_u32(&header, 12) as usize;
     if !(GPT_MIN_HEADER_SIZE..=sector).contains(&header_size) {
         return Err(ParqError::ValidationFailed(format!(
-            "GPT 헤더 크기가 잘못됐습니다: {header_size}"
+            "Invalid GPT header size: {header_size}"
         )));
     }
     if read_u64(&header, 24) != header_lba {
         return Err(ParqError::ValidationFailed(format!(
-            "GPT current LBA가 실제 위치와 다릅니다: header={header_lba}, field={}",
+            "GPT current LBA differs from its actual position: header={header_lba}, field={}",
             read_u64(&header, 24)
         )));
     }
@@ -116,7 +116,7 @@ fn load_gpt_copy(disk: &WritableDisk, header_lba: u64) -> Result<GptCopy> {
     let actual_header_crc = crc32(&crc_header);
     if stored_header_crc != actual_header_crc {
         return Err(ParqError::ValidationFailed(format!(
-            "GPT 헤더 CRC32 불일치: stored={stored_header_crc:#010x}, actual={actual_header_crc:#010x}"
+            "GPT header CRC32 mismatch: stored={stored_header_crc:#010x}, actual={actual_header_crc:#010x}"
         )));
     }
 
@@ -133,14 +133,14 @@ fn load_gpt_copy(disk: &WritableDisk, header_lba: u64) -> Result<GptCopy> {
         || first_usable_lba > last_usable_lba
     {
         return Err(ParqError::ValidationFailed(
-            "GPT 헤더의 엔트리 기하 또는 usable LBA 범위가 잘못됐습니다".into(),
+            "Invalid GPT header entry geometry or usable LBA range".into(),
         ));
     }
     let entries_bytes = (entry_count as usize)
         .checked_mul(entry_size as usize)
         .filter(|bytes| *bytes <= GPT_MAX_ENTRY_BYTES)
         .ok_or_else(|| {
-            ParqError::ValidationFailed("GPT 엔트리 배열 크기가 지원 범위를 초과합니다".into())
+            ParqError::ValidationFailed("GPT entry array size exceeds the supported range".into())
         })?;
     let entry_sectors = entries_bytes.div_ceil(sector);
     if match entry_lba.checked_add(entry_sectors as u64) {
@@ -148,7 +148,7 @@ fn load_gpt_copy(disk: &WritableDisk, header_lba: u64) -> Result<GptCopy> {
         None => true,
     } {
         return Err(ParqError::ValidationFailed(
-            "GPT 엔트리 배열이 디스크 범위를 벗어납니다".into(),
+            "GPT entry array is outside the disk range".into(),
         ));
     }
     let mut entries = vec![0u8; entry_sectors * sector];
@@ -157,7 +157,7 @@ fn load_gpt_copy(disk: &WritableDisk, header_lba: u64) -> Result<GptCopy> {
     let actual_entries_crc = crc32(&entries[..entries_bytes]);
     if stored_entries_crc != actual_entries_crc {
         return Err(ParqError::ValidationFailed(format!(
-            "GPT 엔트리 배열 CRC32 불일치: stored={stored_entries_crc:#010x}, actual={actual_entries_crc:#010x}"
+            "GPT entry array CRC32 mismatch: stored={stored_entries_crc:#010x}, actual={actual_entries_crc:#010x}"
         )));
     }
 
@@ -182,7 +182,7 @@ fn load_gpt_copies(disk: &WritableDisk) -> Result<(Option<GptCopy>, Option<GptCo
     let backup = load_gpt_copy(disk, last_lba).ok();
     if primary.is_none() && backup.is_none() {
         return Err(ParqError::ValidationFailed(
-            "primary/backup GPT 헤더와 엔트리 배열이 모두 유효하지 않습니다".into(),
+            "Both primary and backup GPT headers/entry arrays are invalid".into(),
         ));
     }
     Ok((primary, backup))
@@ -245,12 +245,12 @@ pub(super) fn read_start_state_gpt(
         }
         (Some(_), Some(_)) => {
             return Err(ParqError::ValidationFailed(
-                "primary/backup GPT 메타데이터가 서로 일치하지 않습니다".into(),
+                "Primary and backup GPT metadata do not match".into(),
             ))
         }
         _ => {
             return Err(ParqError::ValidationFailed(
-                "GPT 이동 시작 전 primary/backup 복사본이 모두 유효해야 합니다".into(),
+                "Both primary and backup GPT copies must be valid before starting a move".into(),
             ))
         }
     };
@@ -320,7 +320,7 @@ where
         })
         .ok_or_else(|| {
             ParqError::ValidationFailed(
-                "유효한 GPT 복사본에서 이동 대상 엔트리를 유일하게 찾을 수 없습니다".into(),
+                "Cannot uniquely find the move target entry in a valid GPT copy".into(),
             )
         })?;
 
@@ -329,21 +329,21 @@ where
     let backup_entry_lba = backup.as_ref().map_or_else(
         || {
             last_lba.checked_sub(entry_sectors as u64).ok_or_else(|| {
-                ParqError::ValidationFailed("GPT backup 엔트리 위치 계산 실패".into())
+                ParqError::ValidationFailed("Failed to compute the GPT backup entry location".into())
             })
         },
         |copy| Ok(copy.entry_lba),
     )?;
     if source.backup_lba != 1 && source.header_lba != 1 {
         return Err(ParqError::ValidationFailed(
-            "표준 Windows GPT(primary header LBA 1)만 이동할 수 있습니다".into(),
+            "Only standard Windows GPT (primary header at LBA 1) can be moved".into(),
         ));
     }
     if primary_entry_lba + entry_sectors as u64 > source.first_usable_lba
         || backup_entry_lba <= source.last_usable_lba
     {
         return Err(ParqError::ValidationFailed(
-            "GPT 엔트리 배열과 usable LBA 범위가 겹칩니다".into(),
+            "GPT entry array overlaps the usable LBA range".into(),
         ));
     }
 
@@ -357,27 +357,27 @@ where
         let start = read_u64(&entries, base + 32);
         if (start == old_start_lba || start == new_start_lba) && target.replace(base).is_some() {
             return Err(ParqError::ValidationFailed(
-                "GPT 이동 대상 엔트리가 둘 이상입니다".into(),
+                "More than one GPT entry matches the move target".into(),
             ));
         }
     }
     let base = target.ok_or_else(|| {
-        ParqError::ValidationFailed("GPT 이동 대상 엔트리를 찾을 수 없습니다".into())
+        ParqError::ValidationFailed("GPT move target entry not found".into())
     })?;
     let current_start = read_u64(&entries, base + 32);
     let current_end = read_u64(&entries, base + 40);
     if current_end < current_start {
         return Err(ParqError::ValidationFailed(
-            "GPT 엔트리의 끝 LBA가 시작 LBA보다 작습니다".into(),
+            "GPT entry end LBA is before its start LBA".into(),
         ));
     }
     let length = current_end - current_start + 1;
     let new_end_lba = new_start_lba
         .checked_add(length - 1)
-        .ok_or_else(|| ParqError::ValidationFailed("GPT 새 끝 LBA overflow".into()))?;
+        .ok_or_else(|| ParqError::ValidationFailed("GPT new end LBA overflow".into()))?;
     if new_start_lba < source.first_usable_lba || new_end_lba > source.last_usable_lba {
         return Err(ParqError::ValidationFailed(format!(
-            "GPT 새 파티션 범위 {new_start_lba}..={new_end_lba} 가 usable 범위를 벗어납니다"
+            "New GPT partition range {new_start_lba}..={new_end_lba} is outside the usable range"
         )));
     }
     write_u64(&mut entries, base + 32, new_start_lba);
@@ -397,7 +397,7 @@ where
 
     if read_start_state_gpt(disk, old_start_lba, new_start_lba)? != StartState::New {
         return Err(ParqError::ValidationFailed(
-            "GPT primary/backup 갱신 후 새 시작 LBA 검증에 실패했습니다".into(),
+            "New start LBA verification failed after updating GPT primary/backup".into(),
         ));
     }
     disk.update_properties()?;
@@ -423,16 +423,16 @@ where
 
     if mbr[MBR_SIG_OFFSET] != 0x55 || mbr[MBR_SIG_OFFSET + 1] != 0xAA {
         return Err(ParqError::ValidationFailed(
-            "MBR 부트 시그니처(0x55AA)가 없습니다 — MBR 디스크가 아니거나 손상".into(),
+            "No MBR boot signature (0x55AA): not an MBR disk, or it is corrupted".into(),
         ));
     }
 
     let old32: u32 = old_start_lba
         .try_into()
-        .map_err(|_| ParqError::ValidationFailed("시작 LBA 가 MBR(u32) 범위를 초과".into()))?;
+        .map_err(|_| ParqError::ValidationFailed("Start LBA exceeds the MBR (u32) range".into()))?;
     let new32: u32 = new_start_lba
         .try_into()
-        .map_err(|_| ParqError::ValidationFailed("새 시작 LBA 가 MBR(u32) 범위를 초과".into()))?;
+        .map_err(|_| ParqError::ValidationFailed("New start LBA exceeds the MBR (u32) range".into()))?;
 
     let mut target: Option<usize> = None;
     for i in 0..4 {
@@ -450,7 +450,7 @@ where
     }
     let base = target.ok_or_else(|| {
         ParqError::ValidationFailed(format!(
-            "시작 LBA {old_start_lba} 인 MBR primary 파티션 엔트리를 찾을 수 없음"
+            "No MBR primary partition entry starts at LBA {old_start_lba}"
         ))
     })?;
 
@@ -474,15 +474,15 @@ pub(super) fn read_start_state_mbr(
     disk.read_sectors(0, &mut mbr)?;
     if mbr[MBR_SIG_OFFSET] != 0x55 || mbr[MBR_SIG_OFFSET + 1] != 0xAA {
         return Err(ParqError::ValidationFailed(
-            "MBR 부트 시그니처(0x55AA)가 없습니다 — MBR 디스크가 아니거나 손상".into(),
+            "No MBR boot signature (0x55AA): not an MBR disk, or it is corrupted".into(),
         ));
     }
     let old32: u32 = old_start_lba
         .try_into()
-        .map_err(|_| ParqError::ValidationFailed("시작 LBA 가 MBR(u32) 범위를 초과".into()))?;
+        .map_err(|_| ParqError::ValidationFailed("Start LBA exceeds the MBR (u32) range".into()))?;
     let new32: u32 = new_start_lba
         .try_into()
-        .map_err(|_| ParqError::ValidationFailed("새 시작 LBA 가 MBR(u32) 범위를 초과".into()))?;
+        .map_err(|_| ParqError::ValidationFailed("New start LBA exceeds the MBR (u32) range".into()))?;
     let mut old_found = false;
     let mut new_found = false;
     for i in 0..4 {
@@ -534,7 +534,7 @@ mod tests {
         m[b + 8..b + 12].copy_from_slice(&5000u32.to_le_bytes());
         assert_eq!(entry_start(&m, 0), 5000);
         let size = u32::from_le_bytes([m[b + 12], m[b + 13], m[b + 14], m[b + 15]]);
-        assert_eq!(size, 1000, "크기는 불변이어야 함");
+        assert_eq!(size, 1000, "size must not change");
     }
 
     #[test]

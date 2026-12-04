@@ -1,8 +1,8 @@
-// V2 파티션 이동 모달 (destructive, 알파 게이트 뒤에서만 진입).
+// V2 partition move modal (destructive, only reachable behind the alpha gate).
 //
-// 흐름은 다른 파괴적 작업과 동일: form → plan(미리보기) → 디스크 모델명 타이핑 확인 → execute.
-// 이동은 데이터를 옮기는 파괴적 작업이지만 checkpoint + SHA256 라운드트립으로 검증되고 되돌릴
-// 수 있으므로 빨강이 아닌 주황 경고를 쓴다(브랜딩 가이드).
+// Same flow as the other destructive operations: form → plan (preview) → type the disk model to confirm → execute.
+// A move is destructive because it relocates data, but it is verified with a checkpoint + SHA256 round-trip
+// and can be resumed, so it uses an amber warning rather than red (branding guide).
 
 import { useState } from "react";
 import type { Disk, MovePartitionPlan, Partition } from "../types";
@@ -39,7 +39,7 @@ export default function MovePartitionModal({
   onClose,
   onSuccess,
 }: Props) {
-  // 새 시작 오프셋 (MiB). 기본값: 현재 오프셋 (사용자가 free 영역 오프셋으로 변경).
+  // New start offset (MiB). Default: the current offset (the user changes it to an offset in free space).
   const [newStartMib, setNewStartMib] = useState<number>(
     Math.round(partition.offsetBytes / MIB),
   );
@@ -68,26 +68,26 @@ export default function MovePartitionModal({
       <div className="w-full max-w-lg rounded-lg border border-amber-800 bg-neutral-900 p-6">
         <header className="mb-4">
           <h2 className="text-lg font-semibold text-amber-200">
-            파티션 이동 (V2 · 알파)
+            Move partition (V2 · alpha)
           </h2>
           <p className="mt-1 text-xs text-neutral-400">
-            디스크 {disk.number} · {disk.model} ·{" "}
+            Disk {disk.number} · {disk.model} ·{" "}
             {partition.driveLetter ? partition.driveLetter + ": " : ""}
-            {partition.label ?? "(라벨 없음)"} · {partition.fileSystem} ·{" "}
+            {partition.label ?? "(no label)"} · {partition.fileSystem} ·{" "}
             {formatBytes(partition.sizeBytes)}
           </p>
         </header>
 
         <div className="mb-4 rounded border border-amber-800 bg-amber-950/40 p-3 text-xs text-amber-200">
-          이동은 파티션 데이터를 새 위치로 복사하고 파티션 테이블을 갱신합니다. 진행 중 전원이
-          꺼져도 checkpoint 에서 재개하며, 이동 후 SHA256 라운드트립으로 무결성을 검증합니다.
-          <span className="text-amber-400"> 현재 오프라인 MBR/GPT 데이터 파티션을 지원합니다.</span>
+          Moving copies the partition data to the new location and updates the partition table. If power
+          is lost midway it resumes from a checkpoint, and integrity is verified with a SHA256 round-trip afterwards.
+          <span className="text-amber-400"> Offline MBR/GPT data partitions are currently supported.</span>
         </div>
 
         {phase.stage === "form" && (
           <div className="space-y-4">
             <label className="block text-sm">
-              <span className="text-neutral-300">새 시작 오프셋 (MiB)</span>
+              <span className="text-neutral-300">New start offset (MiB)</span>
               <input
                 type="number"
                 min={1}
@@ -96,9 +96,9 @@ export default function MovePartitionModal({
                 className="mt-1 w-full rounded border border-neutral-700 bg-neutral-800 px-3 py-2 text-sm"
               />
               <span className="mt-1 block text-xs text-neutral-500">
-                현재: {formatBytes(partition.offsetBytes)} (
-                {Math.round(partition.offsetBytes / MIB)} MiB) · 새 위치:{" "}
-                {formatBytes(newStartBytes)} · 미할당 영역으로만 이동 가능
+                Current: {formatBytes(partition.offsetBytes)} (
+                {Math.round(partition.offsetBytes / MIB)} MiB) · New position:{" "}
+                {formatBytes(newStartBytes)} · can only move into unallocated space
               </span>
             </label>
             <div className="flex justify-end gap-2">
@@ -107,7 +107,7 @@ export default function MovePartitionModal({
                 onClick={onClose}
                 className="rounded border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800"
               >
-                취소
+                Cancel
               </button>
               <button
                 type="button"
@@ -115,14 +115,14 @@ export default function MovePartitionModal({
                 disabled={newStartBytes === partition.offsetBytes}
                 className="rounded border border-amber-700 bg-amber-900/40 px-3 py-1.5 text-sm font-medium text-amber-200 hover:bg-amber-800/60 disabled:opacity-40"
               >
-                미리보기
+                Preview
               </button>
             </div>
           </div>
         )}
 
         {phase.stage === "loadingPlan" && (
-          <p className="text-sm text-neutral-400">이동 계획 계산 중...</p>
+          <p className="text-sm text-neutral-400">Computing move plan...</p>
         )}
 
         {phase.stage === "preview" && (
@@ -130,7 +130,7 @@ export default function MovePartitionModal({
             <div className="rounded border border-neutral-700 bg-neutral-800/60 p-3 text-sm">
               <p className="text-neutral-200">{phase.plan.summary}</p>
               <p className="mt-2 text-xs text-neutral-400">
-                방향: {phase.plan.direction} · 길이:{" "}
+                Direction: {phase.plan.direction} · Length:{" "}
                 {phase.plan.lengthSectors.toLocaleString()} sectors · LBA{" "}
                 {phase.plan.srcStartLba.toLocaleString()} →{" "}
                 {phase.plan.newStartLba.toLocaleString()}
@@ -138,8 +138,8 @@ export default function MovePartitionModal({
             </div>
             <label className="block text-sm">
               <span className="text-neutral-300">
-                확인을 위해 디스크 모델명{" "}
-                <code className="text-amber-300">{disk.model}</code> 을 입력하세요
+                To confirm, type the disk model{" "}
+                <code className="text-amber-300">{disk.model}</code>
               </span>
               <input
                 type="text"
@@ -157,7 +157,7 @@ export default function MovePartitionModal({
                 onClick={() => setPhase({ stage: "form" })}
                 className="rounded border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800"
               >
-                뒤로
+                Back
               </button>
               <button
                 type="button"
@@ -165,7 +165,7 @@ export default function MovePartitionModal({
                 onClick={() => execute(phase.plan)}
                 className="rounded border border-amber-600 bg-amber-800/60 px-3 py-1.5 text-sm font-semibold text-amber-100 hover:bg-amber-700/70 disabled:opacity-40"
               >
-                이동 실행
+                Run move
               </button>
             </div>
           </div>
@@ -173,15 +173,15 @@ export default function MovePartitionModal({
 
         {phase.stage === "loadingExecute" && (
           <p className="text-sm text-amber-300">
-            이동 중... (전원을 끄지 마세요. 중단돼도 checkpoint 에서 재개됩니다)
+            Moving... (do not turn off the power. If interrupted it will resume from the checkpoint)
           </p>
         )}
 
         {phase.stage === "done" && (
           <div className="space-y-4">
             <p className="text-sm text-emerald-300">
-              이동 완료. 파티션이 LBA {phase.newStartLba.toLocaleString()} 로
-              이동됐고 SHA256 라운드트립이 검증됐습니다.
+              Move complete. The partition was moved to LBA{" "}
+              {phase.newStartLba.toLocaleString()} and the SHA256 round-trip was verified.
             </p>
             <div className="flex justify-end">
               <button
@@ -192,7 +192,7 @@ export default function MovePartitionModal({
                 }}
                 className="rounded border border-emerald-700 bg-emerald-900/40 px-3 py-1.5 text-sm text-emerald-200 hover:bg-emerald-800/60"
               >
-                닫기
+                Close
               </button>
             </div>
           </div>
@@ -201,7 +201,7 @@ export default function MovePartitionModal({
         {phase.stage === "error" && (
           <div className="space-y-4">
             <div className="rounded border border-red-900 bg-red-950/40 p-3 text-sm text-red-300">
-              <p className="font-medium">이동 실패</p>
+              <p className="font-medium">Move failed</p>
               <p className="mt-1 text-xs text-red-400">{phase.message}</p>
             </div>
             <div className="flex justify-end gap-2">
@@ -210,14 +210,14 @@ export default function MovePartitionModal({
                 onClick={() => setPhase({ stage: "form" })}
                 className="rounded border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800"
               >
-                다시
+                Retry
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 className="rounded border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800"
               >
-                닫기
+                Close
               </button>
             </div>
           </div>

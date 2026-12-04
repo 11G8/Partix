@@ -11,7 +11,7 @@ interface Props {
 }
 
 function busTypeLabel(disk: Disk): string {
-  return disk.isRemovable ? `${disk.busType} · 제거 가능` : disk.busType;
+  return disk.isRemovable ? `${disk.busType} · removable` : disk.busType;
 }
 
 function freeBytesOf(disk: Disk): number {
@@ -27,7 +27,7 @@ export default function DiskList({
 }: Props) {
   if (disks.length === 0) {
     return (
-      <p className="text-sm text-neutral-500">표시할 디스크가 없습니다.</p>
+      <p className="text-sm text-neutral-500">No disks to show.</p>
     );
   }
 
@@ -44,30 +44,30 @@ export default function DiskList({
             <header className="mb-4 flex items-start justify-between gap-4">
               <div>
                 <h2 className="text-lg font-medium">
-                  디스크 {disk.number} · {disk.model}
+                  Disk {disk.number} · {disk.model}
                 </h2>
                 <p className="mt-0.5 text-xs text-neutral-500">
                   {busTypeLabel(disk)} · {disk.partitionStyle} ·{" "}
                   {formatBytes(disk.sizeBytes)}
                   {disk.serial ? ` · S/N ${disk.serial}` : ""}
-                  {free > 0 && ` · 미할당 ${formatBytes(free)}`}
+                  {free > 0 && ` · ${formatBytes(free)} unallocated`}
                 </p>
               </div>
               <div className="flex flex-col items-end gap-1">
                 {disk.isSystem && (
                   <span
                     className="rounded border border-amber-700 px-2 py-0.5 text-xs text-amber-400"
-                    title="시스템 디스크 — 현재 부팅 NTFS 볼륨의 Windows 온라인 리사이즈만 허용"
+                    title="System disk: only online Windows resize of the running boot NTFS volume is allowed"
                   >
-                    시스템 디스크 (C: 리사이즈만 허용)
+                    System disk (C: resize only)
                   </span>
                 )}
                 {!disk.isWritableV1 && !disk.isSystem && (
                   <span
                     className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-500"
-                    title="V1 외장 화이트리스트 미통과 — PARQ_DEV_ALLOW_INTERNAL_DISKS 환경변수로 우회 가능"
+                    title="Not on the V1 external-disk allowlist. Can be bypassed with the PARQ_DEV_ALLOW_INTERNAL_DISKS environment variable"
                   >
-                    쓰기 차단됨
+                    Writes blocked
                   </span>
                 )}
                 {canCreate && (
@@ -76,7 +76,7 @@ export default function DiskList({
                     onClick={() => onOperation({ kind: "createPartition", disk })}
                     className="rounded border border-amber-700 bg-amber-900/40 px-3 py-1 text-xs font-medium text-amber-200 hover:bg-amber-800/60"
                   >
-                    파티션 생성
+                    Create partition
                   </button>
                 )}
               </div>

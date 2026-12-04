@@ -11,7 +11,7 @@
 fn main() {
     use std::path::PathBuf;
 
-    use parq_lib::{move_engine, raw_io};
+    use partix_lib::{move_engine, raw_io};
 
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 6 {

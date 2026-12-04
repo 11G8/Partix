@@ -127,7 +127,7 @@ impl VolumeLock {
                 .is_some_and(|c| c.is_ascii_alphabetic());
         if !is_single_alpha {
             return Err(ParqError::ValidationFailed(format!(
-                "잘못된 드라이브 문자: {drive_letter:?}"
+                "Invalid drive letter: {drive_letter:?}"
             )));
         }
         let letter = letter.to_ascii_uppercase();
@@ -147,7 +147,7 @@ impl VolumeLock {
                 HANDLE::default(),
             )
         }
-        .map_err(|e| map_win_err(&format!("볼륨 {letter}: open"), &e))?;
+        .map_err(|e| map_win_err(&format!("volume {letter}: open"), &e))?;
 
         // locked=false 로 시작 → lock 성공 전에 에러가 나면 Drop 이 핸들만 close(unlock 안 함).
         let mut lock = VolumeLock {
@@ -161,7 +161,7 @@ impl VolumeLock {
 
         fsctl(handle, FSCTL_DISMOUNT_VOLUME, "FSCTL_DISMOUNT_VOLUME")?;
 
-        info!(target: "parq::raw_io", %letter, "볼륨 lock + dismount 완료");
+        info!(target: "parq::raw_io", %letter, "Volume lock + dismount complete");
         Ok(lock)
     }
 

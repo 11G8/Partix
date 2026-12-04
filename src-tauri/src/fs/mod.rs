@@ -17,7 +17,7 @@ fn fs_to_powershell(fs: FileSystemKind) -> Result<&'static str> {
         FileSystemKind::ExFat => Ok("exFAT"),
         FileSystemKind::Ntfs => Ok("NTFS"),
         other => Err(ParqError::ValidationFailed(format!(
-            "V1 은 FAT32 / exFAT / NTFS 만 지원합니다 — 요청: {other:?}"
+            "V1 only supports FAT32 / exFAT / NTFS (requested: {other:?})"
         ))),
     }
 }
@@ -33,13 +33,13 @@ pub fn validate_label(label: &str, fs: FileSystemKind) -> Result<()> {
         FileSystemKind::Ntfs => 32,
         other => {
             return Err(ParqError::ValidationFailed(format!(
-                "V1 은 FAT32 / exFAT / NTFS 만 지원합니다 — 요청: {other:?}"
+                "V1 only supports FAT32 / exFAT / NTFS (requested: {other:?})"
             )))
         }
     };
     if label.chars().count() > max {
         return Err(ParqError::ValidationFailed(format!(
-            "라벨이 너무 깁니다: {} 자 (최대 {max}자, {fs:?})",
+            "Label is too long: {} characters (max {max}, {fs:?})",
             label.chars().count()
         )));
     }
@@ -48,7 +48,7 @@ pub fn validate_label(label: &str, fs: FileSystemKind) -> Result<()> {
         .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_')
     {
         return Err(ParqError::ValidationFailed(
-            "라벨은 ASCII 영숫자, 공백, '-', '_' 만 허용합니다 (V1)".into(),
+            "Labels may only contain ASCII letters, digits, spaces, '-' and '_' (V1)".into(),
         ));
     }
     Ok(())
@@ -61,7 +61,7 @@ pub fn validate_label(label: &str, fs: FileSystemKind) -> Result<()> {
 pub fn format_volume(letter: &str, fs: FileSystemKind, label: Option<&str>) -> Result<()> {
     if !is_single_drive_letter(letter) {
         return Err(ParqError::ValidationFailed(format!(
-            "유효하지 않은 드라이브 문자: {letter:?}"
+            "Invalid drive letter: {letter:?}"
         )));
     }
     let fs_name = fs_to_powershell(fs)?;
@@ -84,7 +84,7 @@ pub fn format_volume(letter: &str, fs: FileSystemKind, label: Option<&str>) -> R
 pub fn set_volume_label(letter: &str, fs: FileSystemKind, label: &str) -> Result<()> {
     if !is_single_drive_letter(letter) {
         return Err(ParqError::ValidationFailed(format!(
-            "유효하지 않은 드라이브 문자: {letter:?}"
+            "Invalid drive letter: {letter:?}"
         )));
     }
     validate_label(label, fs)?;

@@ -6,7 +6,7 @@ import { formatBytes } from "../lib/format";
 interface Props {
   disk: Disk;
   onOperation: (op: Operation) => void;
-  /** V2 destructive 알파 게이트 상태. 꺼져 있으면 이동 버튼 미노출. */
+  /** V2 destructive alpha gate state. When off, the move button is hidden. */
   v2Enabled: boolean;
   onMove: (disk: Disk, partition: Partition) => void;
 }
@@ -89,7 +89,7 @@ function canRelabel(disk: Disk, p: Partition): boolean {
 }
 
 function canDelete(disk: Disk, p: Partition): boolean {
-  // V1 destructive 가드는 마운트 해제 (drive letter 없음) 를 요구한다.
+  // The V1 destructive guard requires the volume to be dismounted (no drive letter).
   return (
     disk.isWritableV1 &&
     p.bitlockerStatus === "NotEncrypted" &&
@@ -100,7 +100,7 @@ function canDelete(disk: Disk, p: Partition): boolean {
 }
 
 function canDismount(disk: Disk, p: Partition): boolean {
-  // 드라이브 문자가 있어야 제거 의미가 있음. 메타 작업이라 마운트 상태에서도 허용.
+  // Only meaningful if there is a drive letter. It is a metadata-only operation, so it is allowed while mounted.
   return (
     disk.isWritableV1 &&
     p.bitlockerStatus === "NotEncrypted" &&
@@ -123,8 +123,8 @@ function canResize(disk: Disk, p: Partition): boolean {
 }
 
 function canMove(disk: Disk, p: Partition, v2Enabled: boolean): boolean {
-  // V2 이동: 알파 게이트 ON + 쓰기 가능 + MBR/GPT + 부팅/시스템 아님 +
-  // 마운트 해제 상태 (destructive 가드).
+  // V2 move: alpha gate ON + writable + MBR/GPT + not boot/system +
+  // dismounted (destructive guard).
   return (
     v2Enabled &&
     disk.isWritableV1 &&
@@ -136,8 +136,8 @@ function canMove(disk: Disk, p: Partition, v2Enabled: boolean): boolean {
   );
 }
 
-// 드래그-리사이즈 안전 floor. 백엔드의 정확한 min 은 plan_resize_partition 이 검증함 —
-// 여기는 사용자가 음수/0 영역으로 드래그 못 하게만 막는 가드.
+// Safety floor for drag-resize. The backend's exact min is validated by plan_resize_partition;
+// this only stops the user from dragging to a negative/zero size.
 const DRAG_MIN_BYTES = 10 * 1_000_000;
 
 interface DragState {
@@ -188,7 +188,7 @@ export default function PartitionBar({
     const onMove = (ev: MouseEvent) => {
       const deltaPx = ev.clientX - startMouseX;
       const bytesPerPx = disk.sizeBytes / totalPx;
-      // 인접 unallocated 가 있으면 그만큼 extend 가능, 없으면 shrink 만.
+      // If there is adjacent unallocated space it can grow into it, otherwise shrink only.
       const upperBound = hasUnalloc
         ? startSizeBytes + neighborBytes
         : startSizeBytes;
@@ -203,7 +203,7 @@ export default function PartitionBar({
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
-      // 의미 있는 변화가 없으면 모달 안 띄움 (실수 클릭 방지).
+      // Don't open the modal if nothing meaningful changed (avoids accidental clicks).
       if (latestNewSize !== startSizeBytes) {
         onOperation({
           kind: "resizePartition",
@@ -219,7 +219,7 @@ export default function PartitionBar({
     window.addEventListener("mouseup", onUp);
   };
 
-  // 드래그 중에는 해당 파티션 + 인접 unallocated 의 크기를 오버라이드해서 라이브 프리뷰.
+  // While dragging, override the size of the partition + adjacent unallocated space for a live preview.
   const displaySegments: Segment[] = drag
     ? segments.map((s, i) => {
         if (i === drag.segIndex) {
@@ -242,7 +242,7 @@ export default function PartitionBar({
         ref={barRef}
         className={`relative flex h-10 w-full overflow-hidden rounded border border-neutral-800 ${drag ? "select-none" : ""}`}
         role="img"
-        aria-label={`${disk.model} 파티션 레이아웃`}
+        aria-label={`${disk.model} partition layout`}
       >
         {displaySegments.map((seg, i) => {
           const widthPct = (seg.sizeBytes / totalForLayout) * 100;
@@ -262,7 +262,7 @@ export default function PartitionBar({
               title={
                 seg.kind === "partition"
                   ? `${seg.partition?.label ?? ""} (${seg.partition?.fileSystem}, ${formatBytes(seg.sizeBytes)})`
-                  : `미할당 (${formatBytes(seg.sizeBytes)})`
+                  : `Unallocated (${formatBytes(seg.sizeBytes)})`
               }
             >
               {widthPct > 6 && label}
@@ -270,7 +270,7 @@ export default function PartitionBar({
                 <div
                   onMouseDown={(e) => startDrag(i, e)}
                   className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-ew-resize bg-amber-400/0 hover:bg-amber-300/70"
-                  title="드래그하여 크기 조절"
+                  title="Drag to resize"
                 />
               )}
             </div>
@@ -279,12 +279,12 @@ export default function PartitionBar({
       </div>
       {drag && (
         <div className="text-xs text-amber-300">
-          새 크기: {formatBytes(drag.currentNewSizeBytes)} (변경량{" "}
+          New size: {formatBytes(drag.currentNewSizeBytes)} (change{" "}
           {drag.currentNewSizeBytes >= drag.startSizeBytes ? "+" : "−"}
           {formatBytes(
             Math.abs(drag.currentNewSizeBytes - drag.startSizeBytes),
           )}
-          ) — 놓으면 확인 모달이 열립니다
+          ). Release to open the confirmation dialog
         </div>
       )}
       <ul className="space-y-1 text-xs text-neutral-400">
@@ -296,8 +296,8 @@ export default function PartitionBar({
               />
               <span>
                 {seg.kind === "partition"
-                  ? `${seg.partition?.driveLetter ? seg.partition.driveLetter + ": " : ""}${seg.partition?.label ?? "(라벨 없음)"} · ${seg.partition?.fileSystem} · ${formatBytes(seg.sizeBytes)}${seg.partition?.bitlockerStatus !== "NotEncrypted" ? ` · BitLocker ${seg.partition?.bitlockerStatus}` : ""}`
-                  : `미할당 · ${formatBytes(seg.sizeBytes)}`}
+                  ? `${seg.partition?.driveLetter ? seg.partition.driveLetter + ": " : ""}${seg.partition?.label ?? "(no label)"} · ${seg.partition?.fileSystem} · ${formatBytes(seg.sizeBytes)}${seg.partition?.bitlockerStatus !== "NotEncrypted" ? ` · BitLocker ${seg.partition?.bitlockerStatus}` : ""}`
+                  : `Unallocated · ${formatBytes(seg.sizeBytes)}`}
               </span>
             </span>
             {seg.kind === "partition" && seg.partition && (
@@ -314,7 +314,7 @@ export default function PartitionBar({
                     }
                     className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-amber-700 hover:text-amber-200"
                   >
-                    라벨 변경
+                    Rename
                   </button>
                 )}
                 {canResize(disk, seg.partition) && (
@@ -329,7 +329,7 @@ export default function PartitionBar({
                     }
                     className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-amber-700 hover:text-amber-200"
                   >
-                    리사이즈
+                    Resize
                   </button>
                 )}
                 {canDismount(disk, seg.partition) && (
@@ -344,7 +344,7 @@ export default function PartitionBar({
                     }
                     className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-amber-700 hover:text-amber-200"
                   >
-                    문자 제거
+                    Remove letter
                   </button>
                 )}
                 {canDelete(disk, seg.partition) && (
@@ -359,7 +359,7 @@ export default function PartitionBar({
                     }
                     className="rounded border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:border-red-700 hover:text-red-200"
                   >
-                    삭제
+                    Delete
                   </button>
                 )}
                 {canMove(disk, seg.partition, v2Enabled) && (
@@ -367,9 +367,9 @@ export default function PartitionBar({
                     type="button"
                     onClick={() => onMove(disk, seg.partition!)}
                     className="rounded border border-amber-800 px-2 py-0.5 text-[11px] text-amber-300 hover:border-amber-600 hover:text-amber-100"
-                    title="V2: 파티션을 미할당 영역으로 이동 (MBR)"
+                    title="V2: move the partition into unallocated space (MBR/GPT)"
                   >
-                    이동 (V2)
+                    Move (V2)
                   </button>
                 )}
               </span>

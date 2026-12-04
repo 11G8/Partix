@@ -84,19 +84,19 @@ struct Win32EncryptableVolume {
 #[instrument]
 pub fn enumerate_disks() -> Result<Vec<Disk>> {
     let com =
-        COMLibrary::new().map_err(|e| ParqError::Platform(format!("COM 초기화 실패: {e}")))?;
+        COMLibrary::new().map_err(|e| ParqError::Platform(format!("COM initialization failed: {e}")))?;
     let conn = WMIConnection::with_namespace_path(STORAGE_NS, com)
-        .map_err(|e| ParqError::Platform(format!("Storage WMI 네임스페이스 연결 실패: {e}")))?;
+        .map_err(|e| ParqError::Platform(format!("Failed to connect to the Storage WMI namespace: {e}")))?;
 
     let raw_disks: Vec<MsftDisk> = conn
         .raw_query("SELECT * FROM MSFT_Disk")
-        .map_err(|e| ParqError::Platform(format!("MSFT_Disk 쿼리 실패: {e}")))?;
+        .map_err(|e| ParqError::Platform(format!("MSFT_Disk query failed: {e}")))?;
     let raw_partitions: Vec<MsftPartition> = conn
         .raw_query("SELECT * FROM MSFT_Partition")
-        .map_err(|e| ParqError::Platform(format!("MSFT_Partition 쿼리 실패: {e}")))?;
+        .map_err(|e| ParqError::Platform(format!("MSFT_Partition query failed: {e}")))?;
     let raw_volumes: Vec<MsftVolume> = conn
         .raw_query("SELECT * FROM MSFT_Volume")
-        .map_err(|e| ParqError::Platform(format!("MSFT_Volume 쿼리 실패: {e}")))?;
+        .map_err(|e| ParqError::Platform(format!("MSFT_Volume query failed: {e}")))?;
     let (bitlocker_query_ok, bitlocker_by_mount) = query_bitlocker_statuses();
 
     info!(
@@ -104,7 +104,7 @@ pub fn enumerate_disks() -> Result<Vec<Disk>> {
         disk_count = raw_disks.len(),
         partition_count = raw_partitions.len(),
         volume_count = raw_volumes.len(),
-        "WMI 열거 완료"
+        "WMI enumeration complete"
     );
 
     let volumes_by_letter: HashMap<char, &MsftVolume> = raw_volumes
@@ -279,7 +279,7 @@ fn query_bitlocker_statuses() -> (bool, HashMap<String, BitLockerStatus>) {
     let com = match COMLibrary::new() {
         Ok(com) => com,
         Err(error) => {
-            warn!(target: "parq::platform", %error, "BitLocker COM 초기화 실패");
+            warn!(target: "parq::platform", %error, "BitLocker COM initialization failed");
             return (false, HashMap::new());
         }
     };
@@ -289,7 +289,7 @@ fn query_bitlocker_statuses() -> (bool, HashMap<String, BitLockerStatus>) {
     ) {
         Ok(conn) => conn,
         Err(error) => {
-            warn!(target: "parq::platform", %error, "BitLocker WMI 네임스페이스 연결 실패");
+            warn!(target: "parq::platform", %error, "Failed to connect to the BitLocker WMI namespace");
             return (false, HashMap::new());
         }
     };
@@ -299,7 +299,7 @@ fn query_bitlocker_statuses() -> (bool, HashMap<String, BitLockerStatus>) {
     ) {
         Ok(volumes) => volumes,
         Err(error) => {
-            warn!(target: "parq::platform", %error, "BitLocker 상태 쿼리 실패");
+            warn!(target: "parq::platform", %error, "BitLocker status query failed");
             return (false, HashMap::new());
         }
     };
@@ -354,7 +354,7 @@ fn file_system_from(name: Option<&str>, gpt_type: &Option<String>) -> FileSystem
             "REFS" => Some(FileSystemKind::ReFs),
             "" => None,
             other => {
-                debug!(target: "parq::platform", fs = other, "알 수 없는 파일시스템");
+                debug!(target: "parq::platform", fs = other, "Unknown file system");
                 None
             }
         };
@@ -388,7 +388,7 @@ fn bus_type_from_wmi(value: u16) -> BusType {
         // RAID(8) / iSCSI(9) / SAS(10) / Storage Spaces(16) 는 SCSI 계열로 묶어 처리.
         8 | 9 | 10 | 16 => BusType::Scsi,
         other => {
-            warn!(target: "parq::platform", bus_type = other, "알 수 없는 BusType");
+            warn!(target: "parq::platform", bus_type = other, "Unknown BusType");
             BusType::Unknown
         }
     }
