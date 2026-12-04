@@ -220,6 +220,15 @@ pub fn check_partition_destructive(disk: &Disk, partition: &Partition) -> Result
     Ok(())
 }
 
+/// Checks whether a partition may be formatted.
+///
+/// Like deletion, a drive letter is allowed: `Format-Volume` dismounts the volume itself while it
+/// formats. Boot/system partitions, BitLocker and the disk guards still apply.
+#[instrument(skip(disk, partition), fields(disk_id = %disk.id, partition_id = %partition.id))]
+pub fn check_partition_formattable(disk: &Disk, partition: &Partition) -> Result<()> {
+    check_partition_metadata_writable(disk, partition)
+}
+
 /// Checks whether a partition may be deleted.
 ///
 /// Same as `check_partition_destructive` except that a drive letter is allowed: deletion removes

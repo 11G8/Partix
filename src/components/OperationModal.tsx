@@ -6,33 +6,48 @@
 // 3. Show the plan summary + confirm by typing the disk model
 // 4. Call execute_*_dangerous
 //
-// All operations (label change, create, delete, dismount, resize) share the same flow.
+// All operations (create, label, delete, dismount, resize, format, drive letter, wipe disk,
+// MBR/GPT conversion) share the same flow.
 
 import { useEffect, useState } from "react";
 import type {
+  ConvertDiskPlan,
   CreatePartitionPlan,
   DeletePartitionPlan,
   DismountPlan,
   Disk,
   FileSystemKind,
+  FormatPartitionPlan,
   Partition,
+  PartitionStyle,
   ResizeLimits,
   ResizePartitionPlan,
+  SetDriveLetterPlan,
   SetLabelPlan,
   SizeRequest,
+  WipeDiskPlan,
 } from "../types";
 import {
+  executeConvertDisk,
   executeCreatePartition,
   executeDeletePartition,
   executeDismount,
+  executeFormatPartition,
   executeResizePartition,
+  executeSetDriveLetter,
   executeSetLabel,
+  executeWipeDisk,
+  getFreeDriveLetters,
   getResizeLimits,
+  planConvertDisk,
   planCreatePartition,
   planDeletePartition,
   planDismount,
+  planFormatPartition,
   planResizePartition,
+  planSetDriveLetter,
   planSetLabel,
+  planWipeDisk,
 } from "../lib/operations";
 import { formatBytes } from "../lib/format";
 
@@ -47,14 +62,31 @@ export type Operation =
       partition: Partition;
       /** Initial newSizeBytes prefilled by drag-resize. The modal clamps it to the limits' [min, max]. */
       initialSizeBytes?: number;
-    };
+    }
+  | { kind: "formatPartition"; disk: Disk; partition: Partition }
+  | { kind: "setDriveLetter"; disk: Disk; partition: Partition }
+  | { kind: "wipeDisk"; disk: Disk }
+  | { kind: "convertDisk"; disk: Disk; targetStyle: PartitionStyle };
+
+/** Operations that erase data: their submit button is red. */
+function isDataErasing(op: Operation): boolean {
+  return (
+    op.kind === "deletePartition" ||
+    op.kind === "formatPartition" ||
+    op.kind === "wipeDisk"
+  );
+}
 
 type PlanResult =
   | CreatePartitionPlan
   | SetLabelPlan
   | DeletePartitionPlan
   | DismountPlan
-  | ResizePartitionPlan;
+  | ResizePartitionPlan
+  | FormatPartitionPlan
+  | SetDriveLetterPlan
+  | WipeDiskPlan
+  | ConvertDiskPlan;
 
 interface Props {
   operation: Operation | null;
@@ -64,6 +96,7 @@ interface Props {
 
 type Phase =
   | { stage: "loadingLimits" }
+  | { stage: "loadingLetters" }
   | { stage: "form" }
   | { stage: "loadingPlan" }
   | {
@@ -149,6 +182,13 @@ export default function OperationModal({
   const [resizeLimits, setResizeLimits] = useState<ResizeLimits | null>(null);
   const [resizeNewBytes, setResizeNewBytes] = useState<number>(0);
 
+  // drive letter form state
+  const [freeLetters, setFreeLetters] = useState<string[]>([]);
+  const [newLetter, setNewLetter] = useState<string>("");
+
+  // wipe disk form state
+  const [wipeStyle, setWipeStyle] = useState<PartitionStyle>("GPT");
+
   useEffect(() => {
     if (!operation) return;
     setSizeMode("max");
@@ -161,6 +201,35 @@ export default function OperationModal({
     );
     setResizeLimits(null);
     setResizeNewBytes(0);
+    setFreeLetters([]);
+    setNewLetter("");
+    setWipeStyle("GPT");
+
+    if (operation.kind === "formatPartition") {
+      // Default to the partition's current file system and label when they can be kept.
+      const fs = operation.partition.fileSystem;
+      setFileSystem(fs === "FAT32" || fs === "exFAT" || fs === "NTFS" ? fs : "NTFS");
+      setLabel(operation.partition.label ?? "");
+    }
+
+    if (operation.kind === "setDriveLetter") {
+      // Fetch the free letters before showing the form.
+      setPhase({ stage: "loadingLetters" });
+      let cancelled = false;
+      getFreeDriveLetters()
+        .then((letters) => {
+          if (cancelled) return;
+          setFreeLetters(letters);
+          setNewLetter(letters[0] ?? "");
+          setPhase({ stage: "form" });
+        })
+        .catch((e: unknown) => {
+          if (!cancelled) setPhase({ stage: "error", message: errorMessage(e) });
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
 
     if (operation.kind === "resizePartition") {
       // For resize, fetch the limits before showing the form.
@@ -196,6 +265,44 @@ export default function OperationModal({
   const handlePlan = async () => {
     setPhase({ stage: "loadingPlan" });
     try {
+      if (operation.kind === "formatPartition") {
+        const labelErr = label ? validateLabel(label, fileSystem) : null;
+        if (labelErr) {
+          setPhase({ stage: "error", message: labelErr });
+          return;
+        }
+        const plan = await planFormatPartition(
+          operation.disk.id,
+          operation.partition.id,
+          fileSystem,
+          label.trim() || null,
+        );
+        setPhase({ stage: "preview", plan, typed: "" });
+        return;
+      }
+      if (operation.kind === "setDriveLetter") {
+        if (!newLetter) {
+          setPhase({ stage: "error", message: "No free drive letter is available" });
+          return;
+        }
+        const plan = await planSetDriveLetter(
+          operation.disk.id,
+          operation.partition.id,
+          newLetter,
+        );
+        setPhase({ stage: "preview", plan, typed: "" });
+        return;
+      }
+      if (operation.kind === "wipeDisk") {
+        const plan = await planWipeDisk(operation.disk.id, wipeStyle);
+        setPhase({ stage: "preview", plan, typed: "" });
+        return;
+      }
+      if (operation.kind === "convertDisk") {
+        const plan = await planConvertDisk(operation.disk.id, operation.targetStyle);
+        setPhase({ stage: "preview", plan, typed: "" });
+        return;
+      }
       if (operation.kind === "deletePartition") {
         const plan = await planDeletePartition(
           operation.disk.id,
@@ -297,6 +404,14 @@ export default function OperationModal({
         await executeDeletePartition(plan as DeletePartitionPlan);
       } else if (operation.kind === "dismount") {
         await executeDismount(plan as DismountPlan);
+      } else if (operation.kind === "formatPartition") {
+        await executeFormatPartition(plan as FormatPartitionPlan);
+      } else if (operation.kind === "setDriveLetter") {
+        await executeSetDriveLetter(plan as SetDriveLetterPlan);
+      } else if (operation.kind === "wipeDisk") {
+        await executeWipeDisk(plan as WipeDiskPlan);
+      } else if (operation.kind === "convertDisk") {
+        await executeConvertDisk(plan as ConvertDiskPlan);
       } else {
         await executeResizePartition(plan as ResizePartitionPlan);
       }
@@ -307,8 +422,17 @@ export default function OperationModal({
     }
   };
 
+  const letterSuffix = (p: Partition) => (p.driveLetter ? ` (${p.driveLetter}:)` : "");
   const title =
-    operation.kind === "createPartition"
+    operation.kind === "formatPartition"
+      ? `Format: partition #${operation.partition.index}${letterSuffix(operation.partition)}`
+      : operation.kind === "setDriveLetter"
+        ? `${operation.partition.driveLetter ? "Change" : "Assign"} drive letter: partition #${operation.partition.index}${letterSuffix(operation.partition)}`
+        : operation.kind === "wipeDisk"
+          ? `Wipe disk #${operation.disk.number}`
+          : operation.kind === "convertDisk"
+            ? `${operation.disk.partitionStyle === "RAW" ? "Initialize" : "Convert"} disk #${operation.disk.number} as ${operation.targetStyle}`
+            : operation.kind === "createPartition"
       ? `Create partition: disk #${operation.disk.number}`
       : operation.kind === "setLabel"
         ? `Change label: partition #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`
@@ -316,7 +440,9 @@ export default function OperationModal({
           ? `Delete partition: partition #${operation.partition.index}`
           : operation.kind === "dismount"
             ? `Remove drive letter: partition #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`
-            : `Resize: partition #${operation.partition.index}${operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}`;
+            : operation.kind === "resizePartition"
+              ? `Resize: partition #${operation.partition.index}${letterSuffix(operation.partition)}`
+              : "";
 
   return (
     <div
@@ -341,6 +467,10 @@ export default function OperationModal({
           <p className="text-sm text-neutral-400">Fetching resize limits...</p>
         )}
 
+        {phase.stage === "loadingLetters" && (
+          <p className="text-sm text-neutral-400">Looking for free drive letters...</p>
+        )}
+
         {phase.stage === "form" && (
           <FormView
             operation={operation}
@@ -359,6 +489,11 @@ export default function OperationModal({
             resizeLimits={resizeLimits}
             resizeNewBytes={resizeNewBytes}
             setResizeNewBytes={setResizeNewBytes}
+            freeLetters={freeLetters}
+            newLetter={newLetter}
+            setNewLetter={setNewLetter}
+            wipeStyle={wipeStyle}
+            setWipeStyle={setWipeStyle}
             onSubmit={handlePlan}
             onCancel={onClose}
           />
@@ -446,6 +581,11 @@ interface FormViewProps {
   resizeLimits: ResizeLimits | null;
   resizeNewBytes: number;
   setResizeNewBytes: (n: number) => void;
+  freeLetters: string[];
+  newLetter: string;
+  setNewLetter: (s: string) => void;
+  wipeStyle: PartitionStyle;
+  setWipeStyle: (s: PartitionStyle) => void;
   onSubmit: () => void;
   onCancel: () => void;
 }
@@ -468,6 +608,11 @@ function FormView(props: FormViewProps) {
     resizeLimits,
     resizeNewBytes,
     setResizeNewBytes,
+    freeLetters,
+    newLetter,
+    setNewLetter,
+    wipeStyle,
+    setWipeStyle,
     onSubmit,
     onCancel,
   } = props;
@@ -609,6 +754,106 @@ function FormView(props: FormViewProps) {
         </div>
       )}
 
+      {operation.kind === "formatPartition" && (
+        <>
+          <div className="rounded border border-red-900 bg-red-950/30 p-3 text-sm text-red-200 space-y-1">
+            <p className="font-medium">⚠ Permanent data loss</p>
+            <p className="text-xs text-red-300">
+              Partition #{operation.partition.index}
+              {operation.partition.driveLetter ? ` (${operation.partition.driveLetter}:)` : ""}
+              {" · "}
+              {operation.partition.fileSystem} · {formatBytes(operation.partition.sizeBytes)}.
+              Formatting erases everything on it. It cannot be recovered.
+            </p>
+          </div>
+          <Field label="File system">
+            <select
+              value={fileSystem}
+              onChange={(e) => setFileSystem(e.target.value as FileSystemKind)}
+              className="rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
+            >
+              <option value="NTFS">NTFS (Windows)</option>
+              <option value="exFAT">exFAT (USB drives, Mac + Windows)</option>
+              <option value="FAT32">FAT32 (old devices, max 32 GB)</option>
+            </select>
+          </Field>
+          <Field label={`Label (optional, max ${maxLabelLen(fileSystem)} chars, ASCII)`}>
+            <input
+              type="text"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              maxLength={maxLabelLen(fileSystem)}
+              placeholder="(none)"
+              className="w-full rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
+            />
+          </Field>
+        </>
+      )}
+
+      {operation.kind === "setDriveLetter" && (
+        <>
+          <Field label="New drive letter">
+            {freeLetters.length === 0 ? (
+              <p className="text-sm text-red-300">No free drive letter is available.</p>
+            ) : (
+              <select
+                value={newLetter}
+                onChange={(e) => setNewLetter(e.target.value)}
+                className="rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
+              >
+                {freeLetters.map((l) => (
+                  <option key={l} value={l}>
+                    {l}:
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <p className="text-xs text-neutral-500">
+            Current letter: {operation.partition.driveLetter ? `${operation.partition.driveLetter}:` : "(none)"}.
+            The data is kept, but programs or shortcuts that use the old letter may stop working.
+          </p>
+        </>
+      )}
+
+      {operation.kind === "wipeDisk" && (
+        <>
+          <div className="rounded border border-red-900 bg-red-950/30 p-3 text-sm text-red-200 space-y-1">
+            <p className="font-medium">⚠ Erases the whole disk</p>
+            <p className="text-xs text-red-300">
+              Disk #{operation.disk.number} · {operation.disk.model} ·{" "}
+              {formatBytes(operation.disk.sizeBytes)}. All {operation.disk.partitions.length}{" "}
+              partition(s) and all data on this disk will be permanently erased.
+            </p>
+          </div>
+          <Field label="Partition style after wiping">
+            <select
+              value={wipeStyle}
+              onChange={(e) => setWipeStyle(e.target.value as PartitionStyle)}
+              className="rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-sm"
+            >
+              <option value="GPT">GPT (recommended, modern PCs)</option>
+              <option value="MBR">MBR (old PCs and devices, max 2 TB)</option>
+            </select>
+          </Field>
+        </>
+      )}
+
+      {operation.kind === "convertDisk" && (
+        <div className="rounded border border-amber-900 bg-amber-950/30 p-3 text-sm text-amber-100 space-y-1">
+          <p className="text-xs text-amber-200">
+            {operation.disk.partitionStyle === "RAW"
+              ? `Initializes the empty disk #${operation.disk.number} as ${operation.targetStyle}, so partitions can be created on it.`
+              : `Converts the empty disk #${operation.disk.number} from ${operation.disk.partitionStyle} to ${operation.targetStyle}. The disk has no partitions, so no data is lost.`}
+          </p>
+          {operation.targetStyle === "MBR" && (
+            <p className="text-xs text-amber-300">
+              MBR is for older PCs and devices; it can't use more than 2 TB.
+            </p>
+          )}
+        </div>
+      )}
+
       {operation.kind === "resizePartition" && resizeLimits && (
         <>
           {operation.disk.isSystem && operation.partition.isBoot && (
@@ -637,7 +882,7 @@ function FormView(props: FormViewProps) {
         <button
           type="submit"
           className={`rounded px-4 py-1.5 text-sm font-medium ${
-            operation.kind === "deletePartition"
+            isDataErasing(operation)
               ? "bg-red-700 text-red-50 hover:bg-red-600"
               : "bg-amber-700 text-amber-50 hover:bg-amber-600"
           }`}

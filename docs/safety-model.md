@@ -44,6 +44,14 @@ All of the following must pass:
   Delete is the exception: if the partition has a drive letter, it is removed as the first step of
   the same transaction (`remove_partition_access_path`, then `remove_partition`), and the preview
   says so. All other delete guards (disk allowlist, boot/system, BitLocker) still apply.
+- Format follows the same rule as delete for drive letters (`Format-Volume` dismounts the volume
+  itself). It is refused for FAT32 above 32 GB, unsupported file systems and invalid labels.
+- Changing or assigning a drive letter only needs the metadata guard (data is kept). The letter must
+  be C–Z and free on the whole computer (`Win32_LogicalDisk`, which includes network drives).
+- Wipe disk only needs the disk guard (system/internal/read-only disks refused) and refuses any disk
+  holding a boot/system partition. It runs `Clear-Disk` then `Initialize-Disk` in one transaction.
+- MBR ↔ GPT conversion is only offered on **empty** disks (no partitions), so it never loses data.
+  MBR is refused on disks larger than 2 TiB.
 - Enough free space (for resize/move)
 - It is external/removable media (V1 allowlist)
 - Right before execute, the disk is re-enumerated and the plan recomputed with the same input must be identical to the preview plan.
@@ -192,3 +200,4 @@ This document is updated in every PR that changes the safety model. Code that by
 - 2026-10-06: Documented the rule that NTFS boot metadata is resumed as a separate checkpoint stage after GPT completes
 - 2026-12-04: Delete may remove the drive letter itself as its first step (one confirmation instead of two operations).
   Release builds request administrator rights at launch; without them the UI explains why writes are blocked.
+- 2026-12-04: Added format, drive letter, wipe disk and empty-disk MBR/GPT conversion rules.

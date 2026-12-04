@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import DiskList from "./components/DiskList";
 import MovePartitionModal from "./components/MovePartitionModal";
 import OperationModal, { type Operation } from "./components/OperationModal";
+import PropertiesModal from "./components/PropertiesModal";
 import TransactionLogPanel from "./components/TransactionLogPanel";
 import { isElevated } from "./lib/app";
 import { listDisks } from "./lib/disks";
@@ -22,6 +23,7 @@ export default function App() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [activeOp, setActiveOp] = useState<Operation | null>(null);
   const [activeMove, setActiveMove] = useState<MoveTarget | null>(null);
+  const [activeProperties, setActiveProperties] = useState<MoveTarget | null>(null);
   const [v2Enabled, setV2Enabled] = useState(false);
   // null = not known yet. Without admin rights every write is blocked, so we explain it.
   const [elevated, setElevated] = useState<boolean | null>(null);
@@ -121,6 +123,7 @@ export default function App() {
           onOperation={setActiveOp}
           v2Enabled={v2Enabled}
           onMove={(disk, partition) => setActiveMove({ disk, partition })}
+          onProperties={(disk, partition) => setActiveProperties({ disk, partition })}
         />
       )}
 
@@ -136,6 +139,14 @@ export default function App() {
           setTxnRefreshKey((k) => k + 1);
         }}
       />
+
+      {activeProperties && (
+        <PropertiesModal
+          disk={activeProperties.disk}
+          partition={activeProperties.partition}
+          onClose={() => setActiveProperties(null)}
+        />
+      )}
 
       {activeMove && (
         <MovePartitionModal

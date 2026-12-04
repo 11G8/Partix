@@ -9,6 +9,7 @@ interface Props {
   /** V2 destructive alpha gate state. When off, the move button is hidden. */
   v2Enabled: boolean;
   onMove: (disk: Disk, partition: Partition) => void;
+  onProperties: (disk: Disk, partition: Partition) => void;
 }
 
 interface Segment {
@@ -115,6 +116,15 @@ function relabelBlocked(disk: Disk, p: Partition): string | null {
   return null;
 }
 
+function formatBlocked(disk: Disk, p: Partition): string | null {
+  // A drive letter is fine: Windows dismounts the volume while formatting.
+  return partitionWriteBlocked(disk, p);
+}
+
+function letterBlocked(disk: Disk, p: Partition): string | null {
+  return partitionWriteBlocked(disk, p);
+}
+
 function deleteBlocked(disk: Disk, p: Partition): string | null {
   // A drive letter is fine: delete removes it first, in the same transaction.
   return partitionWriteBlocked(disk, p);
@@ -174,6 +184,7 @@ export default function PartitionBar({
   onOperation,
   v2Enabled,
   onMove,
+  onProperties,
 }: Props) {
   const segments = buildSegments(disk);
   const totalForLayout = Math.max(disk.sizeBytes, 1);
@@ -328,6 +339,7 @@ export default function PartitionBar({
                 v2Enabled={v2Enabled}
                 onOperation={onOperation}
                 onMove={onMove}
+                onProperties={onProperties}
               />
             )}
           </li>
@@ -343,6 +355,7 @@ interface ActionsProps {
   v2Enabled: boolean;
   onOperation: (op: Operation) => void;
   onMove: (disk: Disk, partition: Partition) => void;
+  onProperties: (disk: Disk, partition: Partition) => void;
 }
 
 function PartitionActions({
@@ -351,9 +364,15 @@ function PartitionActions({
   v2Enabled,
   onOperation,
   onMove,
+  onProperties,
 }: ActionsProps) {
   return (
-    <span className="flex gap-1">
+    <span className="flex flex-wrap justify-end gap-1">
+      <ActionButton
+        label="Properties"
+        blocked={null}
+        onClick={() => onProperties(disk, partition)}
+      />
       <ActionButton
         label="Rename"
         blocked={relabelBlocked(disk, partition)}
@@ -364,6 +383,11 @@ function PartitionActions({
         blocked={resizeBlocked(disk, partition)}
         onClick={() => onOperation({ kind: "resizePartition", disk, partition })}
       />
+      <ActionButton
+        label={partition.driveLetter ? "Change letter" : "Assign letter"}
+        blocked={letterBlocked(disk, partition)}
+        onClick={() => onOperation({ kind: "setDriveLetter", disk, partition })}
+      />
       {partition.driveLetter !== null && (
         <ActionButton
           label="Remove letter"
@@ -371,6 +395,12 @@ function PartitionActions({
           onClick={() => onOperation({ kind: "dismount", disk, partition })}
         />
       )}
+      <ActionButton
+        label="Format"
+        danger
+        blocked={formatBlocked(disk, partition)}
+        onClick={() => onOperation({ kind: "formatPartition", disk, partition })}
+      />
       <ActionButton
         label="Delete"
         danger

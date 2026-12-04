@@ -4,16 +4,22 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ConvertDiskPlan,
   CreatePartitionPlan,
   DeletePartitionPlan,
   DismountPlan,
   FileSystemKind,
+  FormatPartitionPlan,
   MovePartitionPlan,
   MovePartitionResult,
   ResizeLimits,
+  PartitionDetails,
+  PartitionStyle,
   ResizePartitionPlan,
+  SetDriveLetterPlan,
   SetLabelPlan,
   SizeRequest,
+  WipeDiskPlan,
 } from "../types";
 
 export async function planCreatePartition(
@@ -102,6 +108,76 @@ export async function executeResizePartition(
   plan: ResizePartitionPlan,
 ): Promise<void> {
   await invoke("execute_resize_partition_dangerous", { plan });
+}
+
+// ===== Maintenance: format, drive letter, wipe disk, MBR/GPT conversion, details =====
+
+export async function planFormatPartition(
+  diskId: string,
+  partitionId: string,
+  fileSystem: FileSystemKind,
+  label: string | null,
+): Promise<FormatPartitionPlan> {
+  return invoke<FormatPartitionPlan>("plan_format_partition", {
+    diskId,
+    partitionId,
+    fileSystem,
+    label,
+  });
+}
+
+export async function executeFormatPartition(plan: FormatPartitionPlan): Promise<void> {
+  await invoke("execute_format_partition_dangerous", { plan });
+}
+
+/** Drive letters C–Z that no volume, optical drive or network drive uses. */
+export async function getFreeDriveLetters(): Promise<string[]> {
+  return invoke<string[]>("get_free_drive_letters");
+}
+
+export async function planSetDriveLetter(
+  diskId: string,
+  partitionId: string,
+  newLetter: string,
+): Promise<SetDriveLetterPlan> {
+  return invoke<SetDriveLetterPlan>("plan_set_drive_letter", {
+    diskId,
+    partitionId,
+    newLetter,
+  });
+}
+
+export async function executeSetDriveLetter(plan: SetDriveLetterPlan): Promise<void> {
+  await invoke("execute_set_drive_letter_dangerous", { plan });
+}
+
+export async function planWipeDisk(
+  diskId: string,
+  partitionStyle: PartitionStyle,
+): Promise<WipeDiskPlan> {
+  return invoke<WipeDiskPlan>("plan_wipe_disk", { diskId, partitionStyle });
+}
+
+export async function executeWipeDisk(plan: WipeDiskPlan): Promise<void> {
+  await invoke("execute_wipe_disk_dangerous", { plan });
+}
+
+export async function planConvertDisk(
+  diskId: string,
+  targetStyle: PartitionStyle,
+): Promise<ConvertDiskPlan> {
+  return invoke<ConvertDiskPlan>("plan_convert_disk", { diskId, targetStyle });
+}
+
+export async function executeConvertDisk(plan: ConvertDiskPlan): Promise<void> {
+  await invoke("execute_convert_disk_dangerous", { plan });
+}
+
+export async function getPartitionDetails(
+  diskId: string,
+  partitionId: string,
+): Promise<PartitionDetails> {
+  return invoke<PartitionDetails>("get_partition_details", { diskId, partitionId });
 }
 
 // ===== V2 partition move (behind the alpha gate) =====

@@ -13,6 +13,8 @@ use crate::platform::powershell;
 use crate::transaction::{self, BeginParams};
 use crate::{fs as parq_fs, safety, ParqError, Result};
 
+pub mod maintenance;
+
 /// Partition size request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]

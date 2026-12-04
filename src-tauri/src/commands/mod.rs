@@ -9,3 +9,6 @@ pub mod read;
 // V2 destructive commands (partition move). Only behind the alpha gate.
 pub mod v2;
 pub mod write;
+
+// Maintenance commands: format, drive letter, wipe disk, MBR/GPT conversion, partition details.
+pub mod maintenance;

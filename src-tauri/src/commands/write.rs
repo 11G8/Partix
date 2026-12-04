@@ -18,7 +18,7 @@ use crate::partition::{
 };
 use crate::ParqError;
 
-fn fetch_disk(disk_id: &str) -> Result<Disk, ParqError> {
+pub(crate) fn fetch_disk(disk_id: &str) -> Result<Disk, ParqError> {
     let disks = disk::enumerate()?;
     disks
         .into_iter()

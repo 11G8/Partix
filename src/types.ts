@@ -117,6 +117,45 @@ export interface ResizePartitionPlan {
   summary: string;
 }
 
+// ===== Maintenance plans: match backend partition::maintenance =====
+
+export interface FormatPartitionPlan {
+  disk: Disk;
+  partition: Partition;
+  fileSystem: FileSystemKind;
+  label: string | null;
+  summary: string;
+}
+
+export interface SetDriveLetterPlan {
+  disk: Disk;
+  partition: Partition;
+  newLetter: string;
+  summary: string;
+}
+
+export interface WipeDiskPlan {
+  disk: Disk;
+  partitionStyle: PartitionStyle;
+  summary: string;
+}
+
+export interface ConvertDiskPlan {
+  disk: Disk;
+  targetStyle: PartitionStyle;
+  summary: string;
+}
+
+/** Extra details for the properties dialog. Fields are null when Windows doesn't report them. */
+export interface PartitionDetails {
+  partitionType: string | null;
+  gptType: string | null;
+  mbrType: number | null;
+  volumeSizeBytes: number | null;
+  freeBytes: number | null;
+  healthStatus: string | null;
+}
+
 // ===== V2 partition move (destructive, behind the alpha gate): matches backend commands::v2 DTOs =====
 
 export interface MovePartitionPlan {
