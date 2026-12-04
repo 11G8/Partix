@@ -137,6 +137,8 @@ export interface SetDriveLetterPlan {
 export interface WipeDiskPlan {
   disk: Disk;
   partitionStyle: PartitionStyle;
+  /** true = overwrite every sector with zeros (unrecoverable, slow); false = remove partitions only. */
+  secure: boolean;
   summary: string;
 }
 

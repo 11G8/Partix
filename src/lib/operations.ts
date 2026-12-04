@@ -154,8 +154,9 @@ export async function executeSetDriveLetter(plan: SetDriveLetterPlan): Promise<v
 export async function planWipeDisk(
   diskId: string,
   partitionStyle: PartitionStyle,
+  secure: boolean,
 ): Promise<WipeDiskPlan> {
-  return invoke<WipeDiskPlan>("plan_wipe_disk", { diskId, partitionStyle });
+  return invoke<WipeDiskPlan>("plan_wipe_disk", { diskId, partitionStyle, secure });
 }
 
 export async function executeWipeDisk(plan: WipeDiskPlan): Promise<void> {

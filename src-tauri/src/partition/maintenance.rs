@@ -271,18 +271,28 @@ pub fn execute_set_drive_letter(plan: SetDriveLetterPlan) -> Result<()> {
 // ===== Wipe disk =====
 
 /// Plan for wiping a whole disk (every partition) and initializing it with a partition style.
+///
+/// A quick wipe only removes the partition table: the old data is still on the disk and recovery
+/// tools can find it. A secure wipe (`secure = true`) overwrites every sector with zeros
+/// (`diskpart clean all`), so the data can't be recovered with software. It takes a long time
+/// (roughly the time to write the whole disk).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WipeDiskPlan {
     pub disk: Disk,
     pub partition_style: PartitionStyle,
+    pub secure: bool,
     pub summary: String,
 }
 
 /// Wipe plan. **read-only**. Only the disk guard applies (system disk, internal disk, read-only):
 /// every partition on the disk is destroyed, mounted or not.
 #[instrument(skip(disk), fields(disk_id = %disk.id))]
-pub fn plan_wipe_disk(disk: &Disk, partition_style: PartitionStyle) -> Result<WipeDiskPlan> {
+pub fn plan_wipe_disk(
+    disk: &Disk,
+    partition_style: PartitionStyle,
+    secure: bool,
+) -> Result<WipeDiskPlan> {
     safety::check_disk_writable(disk)?;
     if let Some(p) = disk.partitions.iter().find(|p| p.is_boot || p.is_system) {
         return Err(ParqError::SystemPartitionProtected(format!(
@@ -293,9 +303,14 @@ pub fn plan_wipe_disk(disk: &Disk, partition_style: PartitionStyle) -> Result<Wi
     let style = style_name(partition_style)?;
     check_style_fits(disk, partition_style)?;
 
+    let method = if secure {
+        "SECURE wipe: overwrite every sector with zeros (data can't be recovered; this takes a long time)"
+    } else {
+        "quick wipe: remove all partitions (recovery tools could still find old data)"
+    };
     let summary = format!(
-        "Disk #{} ({}, {}): wipe the whole disk ({} partition(s)) and initialize it as {style} \
-         · everything on this disk will be permanently erased",
+        "Disk #{} ({}, {}): {method}, then initialize it as {style} \
+         · all {} partition(s) and everything on this disk will be permanently erased",
         disk.number,
         disk.model,
         format_bytes(disk.size_bytes),
@@ -304,15 +319,19 @@ pub fn plan_wipe_disk(disk: &Disk, partition_style: PartitionStyle) -> Result<Wi
     Ok(WipeDiskPlan {
         disk: disk.clone(),
         partition_style,
+        secure,
         summary,
     })
 }
 
-/// Runs a wipe plan: `clear_disk` (skipped if the disk is already RAW), then `initialize_disk`.
+/// Runs a wipe plan, then `initialize_disk`:
+/// - quick: `clear_disk` (skipped if the disk is already RAW);
+/// - secure: `secure_erase` (`diskpart clean all`, always, even on a RAW disk, since old data
+///   may still be there).
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id))]
 pub fn execute_wipe_disk(plan: WipeDiskPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
-    let current = plan_wipe_disk(&current_disk, plan.partition_style)?;
+    let current = plan_wipe_disk(&current_disk, plan.partition_style, plan.secure)?;
     require_fresh_plan(&plan, &current)?;
     let plan = current;
     safety::check_disk_writable(&plan.disk)?;
@@ -325,7 +344,12 @@ pub fn execute_wipe_disk(plan: WipeDiskPlan) -> Result<()> {
     })?;
     let disk_number = plan.disk.number;
     let style = style_name(plan.partition_style)?;
-    let clear = if plan.disk.partition_style == PartitionStyle::Raw {
+    let clear = if plan.secure {
+        let script = secure_erase_script(&plan.disk);
+        txn.run_step("secure_erase", move || {
+            powershell::run_command(&script).map(|_| ())
+        })
+    } else if plan.disk.partition_style == PartitionStyle::Raw {
         Ok(())
     } else {
         txn.run_step("clear_disk", move || {
@@ -336,11 +360,37 @@ pub fn execute_wipe_disk(plan: WipeDiskPlan) -> Result<()> {
     };
     let outcome = clear.and_then(|()| {
         txn.run_step("initialize_disk", move || {
-            let script = format!("Initialize-Disk -Number {disk_number} -PartitionStyle {style}");
+            // Refresh Windows' view first: diskpart changes aren't always seen by the Storage module.
+            let script = format!(
+                "Update-HostStorageCache; \
+                 Initialize-Disk -Number {disk_number} -PartitionStyle {style}"
+            );
             powershell::run_command(&script).map(|_| ())
         })
     });
     finish(txn, outcome)
+}
+
+/// PowerShell script for a secure erase of the whole disk with `diskpart clean all`, which writes
+/// zeros to every sector. Right before running diskpart it re-checks that disk number N is still the
+/// same disk (model + size): disk numbers can change if drives are plugged in or out, and diskpart
+/// only knows numbers. diskpart reads its commands from a temporary script file.
+fn secure_erase_script(disk: &Disk) -> String {
+    let n = disk.number;
+    format!(
+        "$d = Get-Disk -Number {n} -ErrorAction Stop; \
+         if ($d.Size -ne {size} -or ([string]$d.Model).Trim() -ne {model}) {{ \
+           throw 'Disk {n} is not the planned disk anymore (model or size changed). Secure wipe aborted, nothing was written.' }}; \
+         if ($d.IsSystem -or $d.IsBoot) {{ throw 'Disk {n} is a system/boot disk. Secure wipe aborted.' }}; \
+         $f = [System.IO.Path]::GetTempFileName(); \
+         try {{ \
+           Set-Content -LiteralPath $f -Value \"select disk {n}`r`nclean all\" -Encoding Ascii; \
+           $out = diskpart.exe /s $f; \
+           if ($LASTEXITCODE -ne 0) {{ throw \"diskpart failed (exit $LASTEXITCODE): $($out -join ' ')\" }} \
+         }} finally {{ Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }}",
+        size = disk.size_bytes,
+        model = powershell::quote_single(&disk.model),
+    )
 }
 
 // ===== Convert MBR <-> GPT =====
@@ -580,20 +630,40 @@ mod tests {
 
     #[test]
     fn wipe_plan_and_guards() {
-        let plan = plan_wipe_disk(&usb_disk(), PartitionStyle::Mbr).expect("plan");
+        let plan = plan_wipe_disk(&usb_disk(), PartitionStyle::Mbr, false).expect("plan");
         assert!(plan.summary.contains("initialize it as MBR"));
-        assert!(plan_wipe_disk(&usb_disk(), PartitionStyle::Raw).is_err());
+        assert!(plan.summary.contains("quick wipe"));
+        assert!(!plan.secure);
+        assert!(plan_wipe_disk(&usb_disk(), PartitionStyle::Raw, false).is_err());
 
         let mut system = usb_disk();
         system.is_system = true;
-        assert!(plan_wipe_disk(&system, PartitionStyle::Gpt).is_err());
+        assert!(plan_wipe_disk(&system, PartitionStyle::Gpt, true).is_err());
 
         let mut huge = usb_disk();
         huge.size_bytes = 3 * 1024 * 1024 * 1024 * 1024;
-        assert!(plan_wipe_disk(&huge, PartitionStyle::Mbr)
+        assert!(plan_wipe_disk(&huge, PartitionStyle::Mbr, false)
             .unwrap_err()
             .to_string()
             .contains("2 TiB"));
+    }
+
+    #[test]
+    fn secure_wipe_plan_and_script() {
+        let plan = plan_wipe_disk(&usb_disk(), PartitionStyle::Gpt, true).expect("plan");
+        assert!(plan.secure);
+        assert!(plan.summary.contains("SECURE wipe"));
+
+        let script = secure_erase_script(&usb_disk());
+        // Targets the right disk, re-checks its identity first, and wipes every sector.
+        assert!(script.contains("Get-Disk -Number 1 "));
+        assert!(script.contains("$d.Size -ne 64000000000"));
+        assert!(script.contains("-ne 'Test USB'"));
+        assert!(script.contains("select disk 1"));
+        assert!(script.contains("clean all"));
+        assert!(
+            script.find("throw 'Disk 1 is not").unwrap() < script.find("diskpart.exe").unwrap()
+        );
     }
 
     #[test]

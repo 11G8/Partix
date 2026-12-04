@@ -188,6 +188,7 @@ export default function OperationModal({
 
   // wipe disk form state
   const [wipeStyle, setWipeStyle] = useState<PartitionStyle>("GPT");
+  const [wipeSecure, setWipeSecure] = useState<boolean>(false);
 
   useEffect(() => {
     if (!operation) return;
@@ -204,6 +205,7 @@ export default function OperationModal({
     setFreeLetters([]);
     setNewLetter("");
     setWipeStyle("GPT");
+    setWipeSecure(false);
 
     if (operation.kind === "formatPartition") {
       // Default to the partition's current file system and label when they can be kept.
@@ -294,7 +296,7 @@ export default function OperationModal({
         return;
       }
       if (operation.kind === "wipeDisk") {
-        const plan = await planWipeDisk(operation.disk.id, wipeStyle);
+        const plan = await planWipeDisk(operation.disk.id, wipeStyle, wipeSecure);
         setPhase({ stage: "preview", plan, typed: "" });
         return;
       }
@@ -494,6 +496,8 @@ export default function OperationModal({
             setNewLetter={setNewLetter}
             wipeStyle={wipeStyle}
             setWipeStyle={setWipeStyle}
+            wipeSecure={wipeSecure}
+            setWipeSecure={setWipeSecure}
             onSubmit={handlePlan}
             onCancel={onClose}
           />
@@ -520,7 +524,11 @@ export default function OperationModal({
         )}
 
         {phase.stage === "loadingExecute" && (
-          <p className="text-sm text-amber-400">Running... do not interrupt.</p>
+          <p className="text-sm text-amber-400">
+            {operation.kind === "wipeDisk" && (phase.plan as WipeDiskPlan).secure
+              ? "Securely erasing the disk... This can take a long time. Don't unplug the disk or close Partix."
+              : "Running... do not interrupt."}
+          </p>
         )}
 
         {phase.stage === "done" && (
@@ -586,6 +594,8 @@ interface FormViewProps {
   setNewLetter: (s: string) => void;
   wipeStyle: PartitionStyle;
   setWipeStyle: (s: PartitionStyle) => void;
+  wipeSecure: boolean;
+  setWipeSecure: (b: boolean) => void;
   onSubmit: () => void;
   onCancel: () => void;
 }
@@ -613,6 +623,8 @@ function FormView(props: FormViewProps) {
     setNewLetter,
     wipeStyle,
     setWipeStyle,
+    wipeSecure,
+    setWipeSecure,
     onSubmit,
     onCancel,
   } = props;
@@ -835,6 +847,50 @@ function FormView(props: FormViewProps) {
               <option value="GPT">GPT (recommended, modern PCs)</option>
               <option value="MBR">MBR (old PCs and devices, max 2 TB)</option>
             </select>
+          </Field>
+          <Field label="Erase method">
+            <div className="space-y-2 text-sm">
+              <label className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  name="wipe-method"
+                  checked={!wipeSecure}
+                  onChange={() => setWipeSecure(false)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="text-neutral-200">Quick</span>
+                  <span className="block text-xs text-neutral-500">
+                    Removes all partitions in seconds. The old files are still on the disk and
+                    recovery software could find them.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  name="wipe-method"
+                  checked={wipeSecure}
+                  onChange={() => setWipeSecure(true)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="text-neutral-200">Secure (unrecoverable)</span>
+                  <span className="block text-xs text-neutral-500">
+                    Overwrites every sector of the disk with zeros, so no software can recover
+                    the data. Slow: about as long as copying the whole disk (often 30 minutes to
+                    several hours). Don't unplug the disk while it runs.
+                  </span>
+                </span>
+              </label>
+              {wipeSecure && (
+                <p className="rounded border border-amber-900 bg-amber-950/30 p-2 text-xs text-amber-200">
+                  On an SSD or USB flash drive, the drive keeps spare cells that no program can
+                  reach, so a tiny amount of old data could survive in theory (only recoverable
+                  in a specialized lab). For a hard drive, one pass of zeros is enough.
+                </p>
+              )}
+            </div>
           </Field>
         </>
       )}

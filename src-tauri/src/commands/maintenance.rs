@@ -103,10 +103,11 @@ pub async fn execute_set_drive_letter_dangerous(plan: SetDriveLetterPlan) -> Res
 pub async fn plan_wipe_disk(
     disk_id: String,
     partition_style: PartitionStyle,
+    secure: bool,
 ) -> Result<WipeDiskPlan, String> {
     run_blocking("plan_wipe_disk", move || {
         let disk = fetch_disk(&disk_id)?;
-        maintenance::plan_wipe_disk(&disk, partition_style)
+        maintenance::plan_wipe_disk(&disk, partition_style, secure)
     })
     .await
 }
