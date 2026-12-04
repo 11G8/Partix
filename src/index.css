@@ -1,1 +1,15 @@
 @import "tailwindcss";
+
+/* Indeterminate progress bar (operations don't report a percentage). */
+@keyframes partix-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
+.partix-indeterminate {
+  animation: partix-indeterminate 1.6s ease-in-out infinite;
+}

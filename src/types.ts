@@ -73,6 +73,8 @@ export type SizeRequest =
 export interface CreatePartitionPlan {
   disk: Disk;
   sizeRequest: SizeRequest;
+  /** Start position (bytes, 1 MiB-aligned), or null when Windows picks the free space. */
+  offsetBytes: number | null;
   fileSystem: FileSystemKind;
   label: string | null;
   initializeAsGpt: boolean;

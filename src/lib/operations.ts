@@ -27,12 +27,15 @@ export async function planCreatePartition(
   sizeRequest: SizeRequest,
   fileSystem: FileSystemKind,
   label: string | null,
+  /** Where to create it (bytes from the disk start); null lets Windows pick. */
+  offsetBytes: number | null = null,
 ): Promise<CreatePartitionPlan> {
   return invoke<CreatePartitionPlan>("plan_create_partition", {
     diskId,
     sizeRequest,
     fileSystem,
     label,
+    offsetBytes,
   });
 }
 

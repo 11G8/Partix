@@ -34,6 +34,10 @@ pub enum SizeRequest {
 pub struct CreatePartitionPlan {
     pub disk: Disk,
     pub size_request: SizeRequest,
+    /// Where to create the partition (bytes from the start of the disk, aligned to 1 MiB).
+    /// None lets Windows pick the free space.
+    #[serde(default)]
+    pub offset_bytes: Option<u64>,
     pub file_system: FileSystemKind,
     pub label: Option<String>,
     /// Indicates the disk is Raw and must be initialized as GPT.
@@ -83,6 +87,52 @@ pub fn plan_create_partition(
     file_system: FileSystemKind,
     label: Option<String>,
 ) -> Result<CreatePartitionPlan> {
+    plan_create_partition_at(disk, None, size_request, file_system, label)
+}
+
+/// Partition alignment used by Windows and modern disks.
+const ALIGN_BYTES: u64 = 1024 * 1024;
+
+/// Checks a requested start offset and returns it aligned up to 1 MiB, together with the number
+/// of free bytes from there to the next partition (or the end of the disk).
+/// The offset must fall in unallocated space; partitions are never overlapped.
+fn free_extent_at(disk: &Disk, offset: u64) -> Result<(u64, u64)> {
+    let aligned = offset.div_ceil(ALIGN_BYTES) * ALIGN_BYTES;
+    let inside = |p: &crate::disk::Partition, at: u64| {
+        at >= p.offset_bytes && at < p.offset_bytes.saturating_add(p.size_bytes)
+    };
+    if let Some(p) = disk.partitions.iter().find(|p| inside(p, aligned)) {
+        return Err(ParqError::ValidationFailed(format!(
+            "The requested position is inside partition #{}; pick unallocated space",
+            p.index
+        )));
+    }
+    let end = disk
+        .partitions
+        .iter()
+        .map(|p| p.offset_bytes)
+        .filter(|&start| start > aligned)
+        .min()
+        .unwrap_or(disk.size_bytes)
+        .min(disk.size_bytes);
+    if aligned >= end || end - aligned < ALIGN_BYTES {
+        return Err(ParqError::ValidationFailed(
+            "There isn't enough unallocated space at the requested position".into(),
+        ));
+    }
+    Ok((aligned, end - aligned))
+}
+
+/// Like `plan_create_partition`, but at a given position (`offset`, in bytes from the start of the
+/// disk). Used when the user picks a free area in the UI. **read-only**.
+#[instrument(skip(disk, label), fields(disk_id = %disk.id))]
+pub fn plan_create_partition_at(
+    disk: &Disk,
+    offset: Option<u64>,
+    size_request: SizeRequest,
+    file_system: FileSystemKind,
+    label: Option<String>,
+) -> Result<CreatePartitionPlan> {
     safety::check_disk_writable(disk)?;
 
     // V1 only supports FAT32 / exFAT / NTFS.
@@ -121,17 +171,43 @@ pub fn plan_create_partition(
         }
     }
 
+    let offset_bytes = match offset {
+        None => None,
+        Some(_) if initialize_as_gpt => {
+            return Err(ParqError::ValidationFailed(
+                "The disk isn't initialized yet; create the partition without a position".into(),
+            ))
+        }
+        Some(o) => {
+            let (aligned, free) = free_extent_at(disk, o)?;
+            if let SizeRequest::Bytes(b) = size_request {
+                if b > free {
+                    return Err(ParqError::ValidationFailed(format!(
+                        "Requested size ({}) exceeds the free space at this position ({})",
+                        format_bytes(b),
+                        format_bytes(free)
+                    )));
+                }
+            }
+            Some(aligned)
+        }
+    };
+
     let size_human = match size_request {
         SizeRequest::Bytes(b) => format!("{b} B"),
         SizeRequest::UseMaximum => "maximum available".into(),
     };
     let label_human = label.clone().unwrap_or_else(|| "(no label)".into());
+    let position = offset_bytes
+        .map(|o| format!(" at {}", format_bytes(o)))
+        .unwrap_or_default();
     let summary = format!(
-        "Disk #{} ({}, {}): new {} partition + {:?} format, label={}{}",
+        "Disk #{} ({}, {}): new {} partition{} + {:?} format, label={}{}",
         disk.number,
         disk.model,
         format_bytes(disk.size_bytes),
         size_human,
+        position,
         file_system,
         label_human,
         if initialize_as_gpt {
@@ -144,6 +220,7 @@ pub fn plan_create_partition(
     Ok(CreatePartitionPlan {
         disk: disk.clone(),
         size_request,
+        offset_bytes,
         file_system,
         label,
         initialize_as_gpt,
@@ -164,8 +241,9 @@ pub fn plan_create_partition(
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id))]
 pub fn execute_create_partition(plan: CreatePartitionPlan) -> Result<()> {
     let current_disk = reload_disk(&plan.disk)?;
-    let current_plan = plan_create_partition(
+    let current_plan = plan_create_partition_at(
         &current_disk,
+        plan.offset_bytes,
         plan.size_request,
         plan.file_system,
         plan.label.clone(),
@@ -227,10 +305,14 @@ fn run_create_partition(
             SizeRequest::Bytes(b) => format!("-Size {b}"),
             SizeRequest::UseMaximum => "-UseMaximumSize".to_string(),
         };
+        let offset_arg = plan
+            .offset_bytes
+            .map(|o| format!(" -Offset {o}"))
+            .unwrap_or_default();
         txn.run_step("new_partition", move || {
             // Instead of forcing Out-String, print a single char and extract it with trim.
             let script = format!(
-                "$p = New-Partition -DiskNumber {disk_number} {size_arg} -AssignDriveLetter; \
+                "$p = New-Partition -DiskNumber {disk_number} {size_arg}{offset_arg} -AssignDriveLetter; \
                  [string]$p.DriveLetter"
             );
             let out = powershell::run_command(&script)?;
@@ -1165,5 +1247,68 @@ mod tests {
         assert_eq!(format_bytes(1_000), "1.0 KB");
         assert_eq!(format_bytes(1_000_000), "1.0 MB");
         assert_eq!(format_bytes(10_000_000_000), "10.0 GB");
+    }
+
+    #[test]
+    fn create_at_offset_aligns_and_checks_free_space() {
+        // GPT disk, 32 GB, one 1 GB partition at 16 MiB.
+        let disk = usb_disk_with_partition();
+        // Free space after the partition: aligned up to 1 MiB.
+        let after = 16_777_216 + 1_000_000_000;
+        let plan = plan_create_partition_at(
+            &disk,
+            Some(after),
+            SizeRequest::UseMaximum,
+            FileSystemKind::Ntfs,
+            None,
+        )
+        .expect("plan");
+        let aligned = plan.offset_bytes.expect("offset");
+        assert_eq!(aligned % (1024 * 1024), 0);
+        assert!(aligned >= after);
+        assert!(plan.summary.contains(" at "));
+
+        // Free space before the partition: [1 MiB, 16 MiB) is 15 MiB.
+        assert!(plan_create_partition_at(
+            &disk,
+            Some(1_048_576),
+            SizeRequest::Bytes(10_000_000),
+            FileSystemKind::Fat32,
+            None,
+        )
+        .is_ok());
+        let err = plan_create_partition_at(
+            &disk,
+            Some(1_048_576),
+            SizeRequest::Bytes(100_000_000),
+            FileSystemKind::Fat32,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("exceeds the free space"));
+    }
+
+    #[test]
+    fn create_at_offset_rejects_inside_partition_and_raw_disk() {
+        let disk = usb_disk_with_partition();
+        let err = plan_create_partition_at(
+            &disk,
+            Some(16_777_216 + 4096),
+            SizeRequest::UseMaximum,
+            FileSystemKind::Ntfs,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("inside partition #2"));
+
+        let raw = raw_usb_disk();
+        assert!(plan_create_partition_at(
+            &raw,
+            Some(1_048_576),
+            SizeRequest::UseMaximum,
+            FileSystemKind::Ntfs,
+            None,
+        )
+        .is_err());
     }
 }

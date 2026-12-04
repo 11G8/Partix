@@ -1,7 +1,11 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Disk, Partition } from "../types";
 import type { Operation } from "./OperationModal";
+import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
 import { formatBytes } from "../lib/format";
+
+/** Smallest free area worth offering "Create partition here" for (partitions are 1 MiB-aligned). */
+const MIN_FREE_FOR_PARTITION = 2 * 1024 * 1024;
 
 interface Props {
   disk: Disk;
@@ -190,6 +194,24 @@ export default function PartitionBar({
   const totalForLayout = Math.max(disk.sizeBytes, 1);
   const barRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const itemsFor = (seg: Segment): { title: string; items: MenuItem[] } =>
+    seg.kind === "partition" && seg.partition
+      ? {
+          title: partitionTitle(seg.partition, seg.sizeBytes),
+          items: partitionItems(disk, seg.partition, v2Enabled, onOperation, onMove, onProperties),
+        }
+      : {
+          title: `Unallocated · ${formatBytes(seg.sizeBytes)}`,
+          items: freeSpaceItems(disk, seg, onOperation),
+        };
+
+  const openMenu = (e: React.MouseEvent, seg: Segment) => {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY, ...itemsFor(seg) });
+  };
 
   const startDrag = (segIndex: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -286,15 +308,28 @@ export default function PartitionBar({
             seg.kind === "partition" &&
             seg.partition &&
             canResize(disk, seg.partition);
+          // Clicking free space creates a partition there, when that's allowed.
+          const createHere =
+            seg.kind === "unallocated" && !drag && createHereBlocked(disk, seg) === null;
           return (
             <div
               key={i}
-              className={`relative flex items-center justify-center ${fillFor(seg)} text-xs text-neutral-50`}
+              className={`relative flex items-center justify-center ${fillFor(seg)} text-xs text-neutral-50 ${
+                createHere ? "cursor-pointer hover:bg-neutral-600" : ""
+              }`}
               style={{ width: `${widthPct}%` }}
+              onContextMenu={(e) => openMenu(e, segments[i])}
+              onClick={
+                createHere
+                  ? () => onOperation(createHereOperation(disk, segments[i]))
+                  : undefined
+              }
               title={
                 seg.kind === "partition"
-                  ? `${seg.partition?.label ?? ""} (${seg.partition?.fileSystem}, ${formatBytes(seg.sizeBytes)})`
-                  : `Unallocated (${formatBytes(seg.sizeBytes)})`
+                  ? `${seg.partition?.label ?? ""} (${seg.partition?.fileSystem}, ${formatBytes(seg.sizeBytes)}) · right-click for actions`
+                  : createHere
+                    ? `Unallocated (${formatBytes(seg.sizeBytes)}) · click to create a partition here`
+                    : `Unallocated (${formatBytes(seg.sizeBytes)})`
               }
             >
               {widthPct > 6 && label}
@@ -321,134 +356,152 @@ export default function PartitionBar({
       )}
       <ul className="space-y-1 text-xs text-neutral-400">
         {segments.map((seg, i) => (
-          <li key={i} className="flex items-center justify-between gap-2">
+          <li
+            key={i}
+            className="flex items-center justify-between gap-2 rounded px-1 hover:bg-neutral-800/40"
+            onContextMenu={(e) => openMenu(e, seg)}
+          >
             <span className="flex items-center gap-1.5">
               <span
                 className={`inline-block h-2.5 w-2.5 rounded-sm ${fillFor(seg)}`}
               />
               <span>
-                {seg.kind === "partition"
-                  ? `${seg.partition?.driveLetter ? seg.partition.driveLetter + ": " : ""}${seg.partition?.label ?? "(no label)"} · ${seg.partition?.fileSystem} · ${formatBytes(seg.sizeBytes)}${seg.partition?.bitlockerStatus !== "NotEncrypted" ? ` · BitLocker ${seg.partition?.bitlockerStatus}` : ""}`
+                {seg.kind === "partition" && seg.partition
+                  ? partitionTitle(seg.partition, seg.sizeBytes)
                   : `Unallocated · ${formatBytes(seg.sizeBytes)}`}
               </span>
             </span>
-            {seg.kind === "partition" && seg.partition && (
-              <PartitionActions
-                disk={disk}
-                partition={seg.partition}
-                v2Enabled={v2Enabled}
-                onOperation={onOperation}
-                onMove={onMove}
-                onProperties={onProperties}
-              />
-            )}
+            <span className="flex flex-wrap justify-end gap-1">
+              {itemsFor(seg).items.map((item) => (
+                <ActionButton key={item.label} item={item} />
+              ))}
+            </span>
           </li>
         ))}
       </ul>
+      {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
     </div>
   );
 }
 
-interface ActionsProps {
-  disk: Disk;
-  partition: Partition;
-  v2Enabled: boolean;
-  onOperation: (op: Operation) => void;
-  onMove: (disk: Disk, partition: Partition) => void;
-  onProperties: (disk: Disk, partition: Partition) => void;
+function partitionTitle(p: Partition, sizeBytes: number): string {
+  const letter = p.driveLetter ? `${p.driveLetter}: ` : "";
+  const bitlocker =
+    p.bitlockerStatus !== "NotEncrypted" ? ` · BitLocker ${p.bitlockerStatus}` : "";
+  return `${letter}${p.label ?? "(no label)"} · ${p.fileSystem} · ${formatBytes(sizeBytes)}${bitlocker}`;
 }
 
-function PartitionActions({
-  disk,
-  partition,
-  v2Enabled,
-  onOperation,
-  onMove,
-  onProperties,
-}: ActionsProps) {
-  return (
-    <span className="flex flex-wrap justify-end gap-1">
-      <ActionButton
-        label="Properties"
-        blocked={null}
-        onClick={() => onProperties(disk, partition)}
-      />
-      <ActionButton
-        label="Rename"
-        blocked={relabelBlocked(disk, partition)}
-        onClick={() => onOperation({ kind: "setLabel", disk, partition })}
-      />
-      <ActionButton
-        label="Resize"
-        blocked={resizeBlocked(disk, partition)}
-        onClick={() => onOperation({ kind: "resizePartition", disk, partition })}
-      />
-      <ActionButton
-        label={partition.driveLetter ? "Change letter" : "Assign letter"}
-        blocked={letterBlocked(disk, partition)}
-        onClick={() => onOperation({ kind: "setDriveLetter", disk, partition })}
-      />
-      {partition.driveLetter !== null && (
-        <ActionButton
-          label="Remove letter"
-          blocked={dismountBlocked(disk, partition)}
-          onClick={() => onOperation({ kind: "dismount", disk, partition })}
-        />
-      )}
-      <ActionButton
-        label="Format"
-        danger
-        blocked={formatBlocked(disk, partition)}
-        onClick={() => onOperation({ kind: "formatPartition", disk, partition })}
-      />
-      <ActionButton
-        label="Delete"
-        danger
-        blocked={deleteBlocked(disk, partition)}
-        onClick={() => onOperation({ kind: "deletePartition", disk, partition })}
-      />
-      {v2Enabled && (
-        <ActionButton
-          label="Move (V2)"
-          blocked={moveBlocked(disk, partition)}
-          title="V2: move the partition into unallocated space (MBR/GPT)"
-          onClick={() => onMove(disk, partition)}
-        />
-      )}
-    </span>
+function createHereBlocked(disk: Disk, seg: Segment): string | null {
+  const diskReason = diskWriteBlocked(disk);
+  if (diskReason) return diskReason;
+  if (disk.partitionStyle === "RAW") return "Initialize the disk first (Initialize as GPT)";
+  if (seg.sizeBytes < MIN_FREE_FOR_PARTITION) return "Too small to hold a partition";
+  return null;
+}
+
+function createHereOperation(disk: Disk, seg: Segment): Operation {
+  return {
+    kind: "createPartition",
+    disk,
+    offsetBytes: seg.offsetBytes,
+    freeBytes: seg.sizeBytes,
+  };
+}
+
+function freeSpaceItems(
+  disk: Disk,
+  seg: Segment,
+  onOperation: (op: Operation) => void,
+): MenuItem[] {
+  return [
+    {
+      label: "Create partition here",
+      blocked: createHereBlocked(disk, seg),
+      onClick: () => onOperation(createHereOperation(disk, seg)),
+    },
+  ];
+}
+
+/** Every action for a partition, in menu order. Shared by the row buttons and the right-click menu. */
+function partitionItems(
+  disk: Disk,
+  partition: Partition,
+  v2Enabled: boolean,
+  onOperation: (op: Operation) => void,
+  onMove: (disk: Disk, partition: Partition) => void,
+  onProperties: (disk: Disk, partition: Partition) => void,
+): MenuItem[] {
+  const items: MenuItem[] = [
+    {
+      label: "Properties",
+      blocked: null,
+      onClick: () => onProperties(disk, partition),
+    },
+    {
+      label: "Rename",
+      blocked: relabelBlocked(disk, partition),
+      onClick: () => onOperation({ kind: "setLabel", disk, partition }),
+    },
+    {
+      label: "Resize",
+      blocked: resizeBlocked(disk, partition),
+      onClick: () => onOperation({ kind: "resizePartition", disk, partition }),
+    },
+    {
+      label: partition.driveLetter ? "Change letter" : "Assign letter",
+      blocked: letterBlocked(disk, partition),
+      onClick: () => onOperation({ kind: "setDriveLetter", disk, partition }),
+    },
+  ];
+  if (partition.driveLetter !== null) {
+    items.push({
+      label: "Remove letter",
+      blocked: dismountBlocked(disk, partition),
+      onClick: () => onOperation({ kind: "dismount", disk, partition }),
+    });
+  }
+  items.push(
+    {
+      label: "Format",
+      danger: true,
+      blocked: formatBlocked(disk, partition),
+      onClick: () => onOperation({ kind: "formatPartition", disk, partition }),
+    },
+    {
+      label: "Delete",
+      danger: true,
+      blocked: deleteBlocked(disk, partition),
+      onClick: () => onOperation({ kind: "deletePartition", disk, partition }),
+    },
   );
+  if (v2Enabled) {
+    items.push({
+      label: "Move (V2)",
+      blocked: moveBlocked(disk, partition),
+      onClick: () => onMove(disk, partition),
+    });
+  }
+  return items;
 }
 
-/** A partition action button. When `blocked` is set it stays visible but disabled, with the reason as a tooltip. */
-function ActionButton({
-  label,
-  blocked,
-  danger = false,
-  title,
-  onClick,
-}: {
-  label: string;
-  blocked: string | null;
-  danger?: boolean;
-  title?: string;
-  onClick: () => void;
-}) {
-  const enabledStyle = danger
+/** A row action button. When blocked it stays visible but disabled, with the reason as a tooltip. */
+function ActionButton({ item }: { item: MenuItem }) {
+  const enabledStyle = item.danger
     ? "border-neutral-700 text-neutral-300 hover:border-red-700 hover:text-red-200"
     : "border-neutral-700 text-neutral-300 hover:border-amber-700 hover:text-amber-200";
   return (
     <button
       type="button"
-      onClick={onClick}
-      disabled={blocked !== null}
-      title={blocked ?? title}
+      onClick={item.onClick}
+      disabled={item.blocked !== null}
+      title={item.blocked ?? undefined}
       className={`rounded border px-2 py-0.5 text-[11px] ${
-        blocked !== null
+        item.blocked !== null
           ? "cursor-not-allowed border-neutral-800 text-neutral-600"
           : enabledStyle
       }`}
     >
-      {label}
+      {item.label}
     </button>
   );
 }

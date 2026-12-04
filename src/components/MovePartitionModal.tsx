@@ -11,6 +11,7 @@ import {
   planMovePartition,
 } from "../lib/operations";
 import { formatBytes } from "../lib/format";
+import ProgressView from "./ProgressView";
 
 const MIB = 1024 * 1024;
 
@@ -172,9 +173,7 @@ export default function MovePartitionModal({
         )}
 
         {phase.stage === "loadingExecute" && (
-          <p className="text-sm text-amber-300">
-            Moving... (do not turn off the power. If interrupted it will resume from the checkpoint)
-          </p>
+          <ProgressView note="Moving the partition. Don't turn off the power; if it's interrupted, it resumes from the checkpoint." />
         )}
 
         {phase.stage === "done" && (

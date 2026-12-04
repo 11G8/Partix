@@ -34,10 +34,11 @@ pub async fn plan_create_partition(
     size_request: SizeRequest,
     file_system: FileSystemKind,
     label: Option<String>,
+    offset_bytes: Option<u64>,
 ) -> Result<CreatePartitionPlan, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<CreatePartitionPlan, ParqError> {
         let disk = fetch_disk(&disk_id)?;
-        partition::plan_create_partition(&disk, size_request, file_system, label)
+        partition::plan_create_partition_at(&disk, offset_bytes, size_request, file_system, label)
     })
     .await
     .map_err(|e| {
@@ -56,9 +57,7 @@ pub async fn plan_create_partition(
 /// but in V1 the frontend runs in the same process, so it is trusted. Can be hardened in V2 if needed.
 #[tauri::command]
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id))]
-pub async fn execute_create_partition_dangerous(
-    plan: CreatePartitionPlan,
-) -> Result<(), String> {
+pub async fn execute_create_partition_dangerous(plan: CreatePartitionPlan) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || partition::execute_create_partition(plan))
         .await
         .map_err(|e| {
@@ -149,10 +148,7 @@ pub async fn execute_delete_partition_dangerous(plan: DeletePartitionPlan) -> Re
 /// Remove-drive-letter plan. **read-only**. Data is kept.
 #[tauri::command]
 #[instrument]
-pub async fn plan_dismount(
-    disk_id: String,
-    partition_id: String,
-) -> Result<DismountPlan, String> {
+pub async fn plan_dismount(disk_id: String, partition_id: String) -> Result<DismountPlan, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<DismountPlan, ParqError> {
         let disk = fetch_disk(&disk_id)?;
         partition::plan_dismount(&disk, &partition_id)
@@ -233,9 +229,7 @@ pub async fn plan_resize_partition(
 
 #[tauri::command]
 #[instrument(skip(plan), fields(disk_id = %plan.disk.id, partition_id = %plan.partition.id))]
-pub async fn execute_resize_partition_dangerous(
-    plan: ResizePartitionPlan,
-) -> Result<(), String> {
+pub async fn execute_resize_partition_dangerous(plan: ResizePartitionPlan) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || partition::execute_resize_partition(plan))
         .await
         .map_err(|e| {

@@ -50,9 +50,17 @@ import {
   planWipeDisk,
 } from "../lib/operations";
 import { formatBytes } from "../lib/format";
+import ProgressView from "./ProgressView";
 
 export type Operation =
-  | { kind: "createPartition"; disk: Disk }
+  | {
+      kind: "createPartition";
+      disk: Disk;
+      /** Create it in this free area (from a click or right-click on unallocated space). */
+      offsetBytes?: number;
+      /** Size of that free area, shown in the form. */
+      freeBytes?: number;
+    }
   | { kind: "setLabel"; disk: Disk; partition: Partition }
   | { kind: "deletePartition"; disk: Disk; partition: Partition }
   | { kind: "dismount"; disk: Disk; partition: Partition }
@@ -369,6 +377,7 @@ export default function OperationModal({
           sizeRequest,
           fileSystem,
           label.trim() || null,
+          operation.offsetBytes ?? null,
         );
         setPhase({ stage: "preview", plan, typed: "" });
       } else {
@@ -524,11 +533,13 @@ export default function OperationModal({
         )}
 
         {phase.stage === "loadingExecute" && (
-          <p className="text-sm text-amber-400">
-            {operation.kind === "wipeDisk" && (phase.plan as WipeDiskPlan).secure
-              ? "Securely erasing the disk... This can take a long time. Don't unplug the disk or close Partix."
-              : "Running... do not interrupt."}
-          </p>
+          <ProgressView
+            note={
+              operation.kind === "wipeDisk" && (phase.plan as WipeDiskPlan).secure
+                ? "Securely erasing the whole disk can take a long time (often 30 minutes to several hours). Don't unplug the disk or close Partix."
+                : "Don't unplug the disk or close Partix until it's done."
+            }
+          />
         )}
 
         {phase.stage === "done" && (
@@ -639,6 +650,13 @@ function FormView(props: FormViewProps) {
     >
       {operation.kind === "createPartition" && (
         <>
+          {operation.offsetBytes !== undefined && (
+            <p className="rounded border border-neutral-700 bg-neutral-800/60 p-2 text-xs text-neutral-300">
+              In the free area at {formatBytes(operation.offsetBytes)}
+              {operation.freeBytes !== undefined &&
+                ` · ${formatBytes(operation.freeBytes)} available here`}
+            </p>
+          )}
           <Field label="Size">
             <div className="flex gap-2">
               <select

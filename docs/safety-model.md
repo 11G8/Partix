@@ -55,6 +55,8 @@ All of the following must pass:
   PowerShell script re-checks that number N still has the planned model and size, and is not a
   system/boot disk, right before calling diskpart; otherwise it aborts without writing. On SSDs and
   flash drives, spare cells the drive hides from the OS are out of reach (the UI says so).
+- Creating a partition at a chosen position (click on free space) aligns the offset up to 1 MiB and
+  refuses positions inside an existing partition or sizes larger than the free area there.
 - MBR ↔ GPT conversion is only offered on **empty** disks (no partitions), so it never loses data.
   MBR is refused on disks larger than 2 TiB.
 - Enough free space (for resize/move)
